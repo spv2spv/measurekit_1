@@ -1,0 +1,136 @@
+name: iOS
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # The package tests and the simulator build. They are independent from the
+  # ipa job, so a failure here does not block the ipa artefact.
+  test:
+    name: Test the package and build the simulator application
+    runs-on: macos-14
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Show the tool chain
+        run: |
+          swift --version
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Run the tests of the package
+        working-directory: .
+        run: swift test
+
+      - name: Generate the Xcode project
+        working-directory: .
+        run: xcodegen generate
+
+      - name: Build the application for the simulator
+        working-directory: .
+        run: |
+          xcodebuild \
+            -project MeasureKit.xcodeproj \
+            -scheme MeasureKitApp \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Debug \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Collect the application bundle
+        working-directory: .
+        run: |
+          APP_PATH="$(ls -d build/Build/Products/Debug-iphonesimulator/*.app | head -1)"
+          test -d "$APP_PATH"
+          mkdir -p artifacts
+          cp -R "$APP_PATH" artifacts/
+          ls -la artifacts
+
+      - name: Upload the application bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: MeasureKitApp
+          path: artifacts/MeasureKitApp.app
+          if-no-files-found: error
+
+  # The unsigned device build. The result is an ipa without a signature; a
+  # sideloading tool signs it with an Apple ID and installs it on a phone.
+  ipa:
+    name: Build the unsigned ipa for the device
+    runs-on: macos-14
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Show the tool chain
+        run: |
+          swift --version
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Generate the Xcode project
+        working-directory: .
+        run: xcodegen generate
+
+      - name: Build the application for the device without a signature
+        working-directory: .
+        run: |
+          xcodebuild \
+            -project MeasureKit.xcodeproj \
+            -scheme MeasureKitApp \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -configuration Release \
+            -derivedDataPath build-device \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package the application as an ipa
+        working-directory: .
+        run: |
+          APP_PATH="$(ls -d build-device/Build/Products/Release-iphoneos/*.app | head -1)"
+          test -d "$APP_PATH"
+          rm -rf build-ipa
+          mkdir -p build-ipa/Payload
+          cp -R "$APP_PATH" build-ipa/Payload/
+          (cd build-ipa && zip -qry ../MeasureKit-unsigned.ipa Payload)
+          unzip -l MeasureKit-unsigned.ipa | head -20
+
+      - name: Upload the ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: MeasureKit-unsigned-ipa
+          path: MeasureKit-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Note about the installation on a phone
+        run: |
+          echo "This artefact is an unsigned build for real devices."
+          echo "On Windows it is installed with a sideloading tool such as"
+          echo "Sideloadly or AppSync: drag the ipa into the tool, enter the"
+          echo "Apple ID and start the installation. The certificate that the"
+          echo "tool issues is valid for seven days, after that the installation"
+          echo "has to be repeated."
+          echo "On macOS the same artefact is installed from Xcode: open the"
+          echo "project, select the device and press Run."

@@ -1,0 +1,80 @@
+# XcodeGen specification of the MeasureKit application.
+#
+# The project is generated with:
+#
+#     xcodegen generate
+#
+# The generated file MeasureKit.xcodeproj is written into the root of the
+# repository and is not checked in.
+#
+# IMPORTANT: the bundle identifier "com.example.measurekit" is a placeholder.
+# It has to be replaced by the reverse-DNS identifier of the organisation that
+# releases the application before a signed build is published.
+
+name: MeasureKit
+
+options:
+  bundleIdPrefix: com.example
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+  deploymentTarget:
+    iOS: "17.0"
+
+packages:
+  # The protocol and the Bluetooth stack live in the local Swift package that
+  # is rooted in the same directory.
+  MeasureKit:
+    path: .
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+
+targets:
+  MeasureKitApp:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: App/MeasureKitApp
+        excludes:
+          # The property list is referenced by INFOPLIST_FILE and must not be
+          # copied into the bundle a second time.
+          - "Resources/Info.plist"
+    dependencies:
+      - package: MeasureKit
+        product: MeasureKitCore
+      - package: MeasureKit
+        product: MeasureKitBLE
+    settings:
+      base:
+        PRODUCT_NAME: MeasureKit
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.measurekit
+        INFOPLIST_FILE: App/MeasureKitApp/Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_EMIT_LOC_STRINGS: "YES"
+
+schemes:
+  MeasureKitApp:
+    build:
+      targets:
+        MeasureKitApp: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release

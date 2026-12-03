@@ -1,0 +1,129 @@
+import MeasureKitBLE
+import SwiftUI
+
+/// Shows the live values of the connected instrument and the frames that are
+/// exchanged with it.
+struct LiveMeasurementView: View {
+    @EnvironmentObject private var model: AppModel
+
+    /// The instrument the screen belongs to.
+    let device: TestoBLEDevice
+
+    var body: some View {
+        List {
+            connectionSection
+            valuesSection
+            recordingSection
+            diagnosticsSection
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(device.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            model.refreshBluetoothAuthorization()
+        }
+    }
+
+    // MARK: - Sections
+
+    private var connectionSection: some View {
+        Section("Connection") {
+            LabeledContent("State", value: model.connectionStateDescription)
+
+            LabeledContent("Instrument", value: device.name)
+
+            if let instrument = model.instrument {
+                LabeledContent("Model", value: instrument.modelIdentifier)
+
+                if let serialNumber = instrument.serialNumber {
+                    LabeledContent("Serial number", value: serialNumber)
+                }
+
+                if let firmwareVersion = instrument.firmwareVersion {
+                    LabeledContent("Firmware", value: firmwareVersion)
+                }
+            }
+
+            LabeledContent("Bluetooth", value: model.bluetoothDescription)
+        }
+    }
+
+    private var valuesSection: some View {
+        Section("Current values") {
+            if model.channels.isEmpty {
+                Text("Waiting for the first measurement of the instrument …")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(model.channels) { channel in
+                    HStack {
+                        Text(channel.name)
+                        Spacer()
+                        Text(model.valueText(for: channel.channelId))
+                            .monospacedDigit()
+                            .foregroundStyle(
+                                model.reading(for: channel.channelId)?.hasValue == true
+                                    ? Color.primary
+                                    : Color.secondary
+                            )
+                    }
+                }
+            }
+        }
+    }
+
+    private var recordingSection: some View {
+        Section("Recording") {
+            Button {
+                if model.isRecording {
+                    model.stopRecording()
+                } else {
+                    model.startRecording()
+                }
+            } label: {
+                Label(
+                    model.isRecording ? "Stop the recording" : "Start the recording",
+                    systemImage: model.isRecording ? "stop.circle" : "record.circle"
+                )
+            }
+            .disabled(model.connectionState != .ready)
+
+            if model.isRecording {
+                Text("Every measurement frame is written to the store of the records.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var diagnosticsSection: some View {
+        Section("Diagnostics") {
+            if let reply = model.lastPropertyReply {
+                LabeledContent("Last property reply", value: reply)
+                    .font(.footnote)
+            }
+
+            if model.recentFrames.isEmpty {
+                Text("No frame has been received yet.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(model.recentFrames) { frame in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("cmd \(frame.command) · seq \(frame.sequence) · \(Formatting.timestamp(frame.timestamp))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        Text(frame.hexPayload.isEmpty ? "no payload" : frame.hexPayload)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+
+            Button(role: .destructive) {
+                model.disconnect()
+            } label: {
+                Label("Disconnect", systemImage: "xmark.circle")
+            }
+        }
+    }
+}

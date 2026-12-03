@@ -1,0 +1,10 @@
+{
+  "_readme": "Channel descriptions of the known instrument models. The numeric channel identifiers of the measuring instruments are not part of any public specification, so the table is filled per model from observed traffic. Every key of 'profiles' is the model identifier as it is reported by the instrument (for example 'testo 550s'); the value is the list of the channels of that model. A channel has the numeric 'channelId' as it is transmitted by the instrument, a readable 'name', the 'unit' of the value, the physical 'quantity' (one of temperature, surfaceTemperature, humidity, dewPoint, pressure, differentialPressure, velocity, volumeFlow, massFlow, windSpeed, electricalCurrent, electricalVoltage, electricalResistance, power, energy, illuminance, soundLevel, carbonDioxide, oxygen, gasQuality, radiation or unknown) and the optional 'xmlid' of the ZIV mapping. To add a model, copy the example below into 'profiles' and replace the values with the channels of your instrument. Channels that are not listed are shown with the generic name 'Channel <id>'.",
+  "_example": {
+    "testo 550s": [
+      { "channelId": 1, "name": "T1", "unit": "°C", "quantity": "temperature", "xmlid": "T1" },
+      { "channelId": 2, "name": "T2", "unit": "°C", "quantity": "temperature", "xmlid": "T2" }
+    ]
+  },
+  "profiles": {}
+}

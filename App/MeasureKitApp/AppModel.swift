@@ -1,0 +1,485 @@
+import Combine
+import CoreBluetooth
+import Foundation
+import MeasureKitBLE
+import MeasureKitCore
+
+/// One frame of the instrument protocol, kept for the diagnostics screen.
+struct FrameDiagnostic: Identifiable, Equatable {
+    /// Stable identity for the SwiftUI list.
+    let id: UUID
+
+    /// Moment the frame was received.
+    let timestamp: Date
+
+    /// Command byte of the frame.
+    let command: UInt8
+
+    /// Sequence byte of the frame.
+    let sequence: UInt8
+
+    /// Raw payload of the frame, without the checksums.
+    let payload: [UInt8]
+
+    init(
+        id: UUID = UUID(),
+        timestamp: Date,
+        command: UInt8,
+        sequence: UInt8,
+        payload: [UInt8]
+    ) {
+        self.id = id
+        self.timestamp = timestamp
+        self.command = command
+        self.sequence = sequence
+        self.payload = payload
+    }
+
+    /// The payload as a hex string.
+    var hexPayload: String {
+        Formatting.hex(payload)
+    }
+}
+
+/// Central owner of the application state.
+///
+/// The model owns the Bluetooth central, the protocol session, the channel
+/// registry and the store of the recorded measurements. Every change of the
+/// user interface state is published, so the SwiftUI views only read from it.
+final class AppModel: ObservableObject {
+
+    // MARK: - Published state
+
+    /// Instruments that were found during the current scan.
+    @Published private(set) var discoveredDevices: [TestoBLEDevice] = []
+
+    /// Whether a scan is currently running.
+    @Published private(set) var isScanning = false
+
+    /// State of the connection to the instrument.
+    @Published private(set) var connectionState: TestoConnectionState = .idle
+
+    /// The instrument the app is currently working with.
+    @Published private(set) var connectedDevice: TestoBLEDevice?
+
+    /// Identity of the connected instrument.
+    @Published private(set) var instrument: TestoInstrumentIdentity?
+
+    /// The most recent reading of every channel that has been reported.
+    @Published private(set) var channelReadings: [UInt32: TestoChannelReading] = [:]
+
+    /// The most recent frames, newest first.
+    @Published private(set) var recentFrames: [FrameDiagnostic] = []
+
+    /// All stored recordings, newest first.
+    @Published private(set) var recordings: [MeasurementRecording] = []
+
+    /// Human readable description of the Bluetooth authorisation state.
+    @Published private(set) var bluetoothDescription: String = TestoBluetoothAuthorization.description
+
+    /// Whether a recording is currently being written.
+    @Published private(set) var isRecording = false
+
+    /// The last property reply of the instrument, shown for diagnostics.
+    @Published private(set) var lastPropertyReply: String?
+
+    /// The last error that is shown as an alert.
+    @Published var errorMessage: String?
+
+    // MARK: - Owned objects
+
+    /// The channel descriptions of the known instrument models.
+    private(set) var registry: TestoChannelRegistry
+
+    /// The store of the recorded measurements.
+    let store: RecordingStore
+
+    private let central: TestoBLECentral
+    private var session: TestoSession?
+    private var transport: TestoBLETransport?
+
+    /// Number of frames kept for the diagnostics screen.
+    private let frameHistoryLimit = 25
+
+    // MARK: - Life cycle
+
+    init() {
+        registry = AppModel.loadRegistry()
+
+        let store = RecordingStore(fileURL: AppModel.recordingsFileURL())
+        self.store = store
+
+        central = TestoBLECentral(queue: .main)
+
+        wireUp()
+        store.load()
+        recordings = store.recordings
+        isRecording = store.activeRecording != nil
+        bluetoothDescription = TestoBluetoothAuthorization.description
+    }
+
+    // MARK: - Derived state
+
+    /// The Bluetooth authorisation state as reported by CoreBluetooth.
+    var bluetoothStatus: CBManagerAuthorization {
+        TestoBluetoothAuthorization.status
+    }
+
+    /// `true` when the user has to grant Bluetooth access first.
+    var bluetoothNeedsPermission: Bool {
+        let status = TestoBluetoothAuthorization.status
+        return status == .denied || status == .restricted
+    }
+
+    /// A readable description of the connection state.
+    var connectionStateDescription: String {
+        AppModel.describe(connectionState)
+    }
+
+    /// The channels that are shown on the live screen.
+    ///
+    /// The known channels of the instrument model come first, channels that
+    /// were reported without being known are appended.
+    var channels: [TestoChannelDescriptor] {
+        let modelIdentifier = instrument?.modelIdentifier
+
+        var result = modelIdentifier.map { registry.channels(forModel: $0) } ?? []
+        var known = Set(result.map(\.channelId))
+
+        for channelId in channelReadings.keys.sorted() where !known.contains(channelId) {
+            known.insert(channelId)
+            result.append(
+                registry.descriptor(forChannelId: channelId, modelIdentifier: modelIdentifier)
+                    ?? TestoChannelRegistry.fallbackDescriptor(forChannelId: channelId)
+            )
+        }
+
+        return result
+    }
+
+    /// The last reading of a channel, if the channel has been reported.
+    func reading(for channelId: UInt32) -> TestoChannelReading? {
+        channelReadings[channelId]
+    }
+
+    /// The formatted value of a channel, or an em dash when the instrument did
+    /// not deliver a measurement.
+    func valueText(for channelId: UInt32) -> String {
+        guard let reading = channelReadings[channelId], reading.hasValue else {
+            return "—"
+        }
+        return Formatting.value(reading.value, unit: unit(for: channelId))
+    }
+
+    /// The unit of a channel, taken from the registry.
+    func unit(for channelId: UInt32) -> String {
+        guard let descriptor = registry.descriptor(
+            forChannelId: channelId,
+            modelIdentifier: instrument?.modelIdentifier
+        ) else {
+            return TestoChannelRegistry.fallbackDescriptor(forChannelId: channelId).unit
+        }
+        return descriptor.unit
+    }
+
+    // MARK: - Scanning
+
+    /// Starts a search for instruments.
+    func startScan() {
+        refreshBluetoothAuthorization()
+
+        guard !bluetoothNeedsPermission else {
+            errorMessage = "Bluetooth access is not granted for MeasureKit. "
+                + "Enable it in the system Settings and try again."
+            return
+        }
+
+        discoveredDevices.removeAll()
+        isScanning = true
+        connectionState = .discovering
+        central.startScan()
+    }
+
+    /// Stops the search for instruments.
+    func stopScan() {
+        central.stopScan()
+        isScanning = false
+        if connectionState == .discovering {
+            connectionState = .idle
+        }
+    }
+
+    // MARK: - Connection
+
+    /// Connects to an instrument that was found while scanning.
+    func connect(to device: TestoBLEDevice) {
+        guard connectionState != .ready else { return }
+
+        stopScan()
+        connectedDevice = device
+        instrument = TestoInstrumentIdentity(
+            displayName: device.name,
+            modelIdentifier: device.name,
+            serialNumber: nil,
+            firmwareVersion: nil,
+            deviceIdentifier: device.id.uuidString
+        )
+        channelReadings = [:]
+        recentFrames = []
+        connectionState = .connecting
+        central.connect(to: device)
+    }
+
+    /// Closes the connection to the instrument.
+    func disconnect() {
+        session?.stop()
+        session = nil
+        transport = nil
+        connectedDevice = nil
+        instrument = nil
+        channelReadings = [:]
+        connectionState = .disconnected
+        stopRecording()
+    }
+
+    // MARK: - Recording
+
+    /// Starts a new recording of the connected instrument.
+    func startRecording(title: String? = nil) {
+        guard let instrument else {
+            errorMessage = "No instrument is connected."
+            return
+        }
+
+        let resolvedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name: String
+        if let resolvedTitle, !resolvedTitle.isEmpty {
+            name = resolvedTitle
+        } else {
+            name = "Measurement \(Formatting.timestamp(Date()))"
+        }
+
+        store.startRecording(title: name, instrument: instrument)
+        isRecording = true
+    }
+
+    /// Finishes the running recording and stores it.
+    func stopRecording() {
+        guard store.activeRecording != nil else {
+            isRecording = false
+            return
+        }
+        store.stopRecording()
+        isRecording = false
+    }
+
+    /// Removes a recording from the store.
+    func delete(_ recording: MeasurementRecording) {
+        store.delete(recording.id)
+    }
+
+    /// Removes every recording from the store.
+    func removeAllRecordings() {
+        store.removeAll()
+    }
+
+    /// Writes the recordings to the application support directory.
+    func persistRecordings() {
+        store.persist()
+    }
+
+    /// Called when the application moves into the background.
+    func applicationDidEnterBackground() {
+        persistRecordings()
+    }
+
+    // MARK: - Bluetooth authorisation
+
+    /// Reads the current Bluetooth authorisation state again.
+    func refreshBluetoothAuthorization() {
+        bluetoothDescription = TestoBluetoothAuthorization.description
+    }
+
+    // MARK: - Wiring
+
+    private func wireUp() {
+        central.onDeviceDiscovered = { [weak self] device in
+            guard let self else { return }
+            if let index = self.discoveredDevices.firstIndex(where: { $0.id == device.id }) {
+                self.discoveredDevices[index] = device
+            } else {
+                self.discoveredDevices.append(device)
+            }
+        }
+
+        central.onTransportReady = { [weak self] transport in
+            self?.attachSession(to: transport)
+        }
+
+        central.onTransportDisconnected = { [weak self] transport in
+            self?.handleTransportDisconnected(transport)
+        }
+
+        central.onError = { [weak self] message in
+            guard let self else { return }
+            self.errorMessage = message
+
+            // A failure while the link is being opened belongs to the
+            // connection attempt and is shown in the live screen as well.
+            if self.connectionState == .connecting {
+                self.connectionState = .failed(message)
+            }
+        }
+
+        store.onChange = { [weak self] in
+            guard let self else { return }
+            self.recordings = self.store.recordings
+            self.isRecording = self.store.activeRecording != nil
+        }
+    }
+
+    /// Creates the protocol session on top of a connected transport.
+    ///
+    /// The central hands the transport over before the GATT setup is finished,
+    /// so the session is subscribed to the transport before the transport
+    /// announces that the link is ready.
+    private func attachSession(to transport: TestoBLETransport) {
+        self.transport = transport
+
+        let session = TestoSession(transport: transport)
+        self.session = session
+
+        session.onMeasurement = { [weak self] measurement, date in
+            self?.handle(measurement: measurement, at: date)
+        }
+
+        session.onPropertyReply = { [weak self] reply in
+            self?.handle(propertyReply: reply)
+        }
+
+        session.onStateChange = { [weak self] state in
+            self?.handle(state: state)
+        }
+
+        session.onProtocolError = { [weak self] error in
+            self?.errorMessage = "Protocol error: \(error.localizedDescription)"
+        }
+
+        session.onRawFrame = { [weak self] frame in
+            self?.handle(rawFrame: frame)
+        }
+
+        session.start(identifier: transport.identifier)
+    }
+
+    private func handle(measurement: TestoMeasurementSet, at date: Date) {
+        for reading in measurement.readings {
+            channelReadings[reading.channelId] = reading
+        }
+
+        // Channels without a measurement are written as well: the export marks
+        // them as "empty" instead of dropping them silently.
+        if store.activeRecording != nil {
+            store.append(measurement.readings, timestamp: date)
+        }
+    }
+
+    private func handle(propertyReply: TestoPropertyReply) {
+        lastPropertyReply = "\(reply.property) → \(Formatting.hex(reply.rawValue))"
+    }
+
+    private func handle(rawFrame: TestoFrame) {
+        let diagnostic = FrameDiagnostic(
+            timestamp: Date(),
+            command: frame.command,
+            sequence: frame.sequence,
+            payload: frame.payload
+        )
+
+        recentFrames.insert(diagnostic, at: 0)
+        if recentFrames.count > frameHistoryLimit {
+            recentFrames.removeLast(recentFrames.count - frameHistoryLimit)
+        }
+    }
+
+    private func handle(state: TestoConnectionState) {
+        connectionState = state
+
+        switch state {
+        case .failed(let reason):
+            errorMessage = reason
+        case .disconnected:
+            channelReadings = [:]
+            stopRecording()
+        default:
+            break
+        }
+    }
+
+    private func handleTransportDisconnected(_ transport: TestoBLETransport) {
+        guard self.transport === transport || self.transport == nil else { return }
+
+        self.transport = nil
+        session = nil
+        connectedDevice = nil
+        instrument = nil
+        channelReadings = [:]
+        connectionState = .disconnected
+        stopRecording()
+    }
+
+    // MARK: - Static helpers
+
+    /// Reads the channel registry from the application bundle.
+    private static func loadRegistry() -> TestoChannelRegistry {
+        guard let url = Bundle.main.url(forResource: "device-profiles", withExtension: "json"),
+              let data = try? Data(contentsOf: url) else {
+            return .empty
+        }
+
+        do {
+            return try TestoChannelRegistry.load(from: data)
+        } catch {
+            return .empty
+        }
+    }
+
+    /// The file the recordings are stored in.
+    private static func recordingsFileURL() -> URL? {
+        let fileManager = FileManager.default
+
+        guard let base = try? fileManager.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        ) else {
+            return nil
+        }
+
+        let directory = base.appendingPathComponent("MeasureKit", isDirectory: true)
+        if !fileManager.fileExists(atPath: directory.path) {
+            try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+
+        return directory.appendingPathComponent("recordings.json")
+    }
+
+    /// A readable description of a connection state.
+    private static func describe(_ state: TestoConnectionState) -> String {
+        switch state {
+        case .idle:
+            return "Not connected"
+        case .discovering:
+            return "Searching for instruments"
+        case .connecting:
+            return "Connecting"
+        case .ready:
+            return "Connected"
+        case .disconnected:
+            return "Disconnected"
+        case .failed(let reason):
+            return "Connection failed: \(reason)"
+        }
+    }
+}
