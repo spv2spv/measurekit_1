@@ -12,7 +12,7 @@ jobs:
   # ipa job, so a failure here does not block the ipa artefact.
   test:
     name: Test the package and build the simulator application
-    runs-on: macos-13
+    runs-on: macos-15
     timeout-minutes: 60
 
     steps:
@@ -74,7 +74,7 @@ jobs:
   # sideloading tool signs it with an Apple ID and installs it on a phone.
   ipa:
     name: Build the unsigned ipa for the device
-    runs-on: macos-13
+    runs-on: macos-15
     timeout-minutes: 60
 
     steps:
