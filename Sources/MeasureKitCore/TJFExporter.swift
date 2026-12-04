@@ -76,8 +76,12 @@ public struct TJFExporter {
 
             let values: [[String: Any]] = entries.map { entry in
                 var value: [String: Any] = [:]
-                value["value"] = Double(entry.reading.value)
-                value["description"] = numberFormatter.string(from: Double(entry.reading.value)) ?? ""
+                // JSONSerialization не принимает NaN/±Inf: битый f32 от прибора
+                // иначе уронит экспорт исключением, которое нельзя поймать.
+                let numeric = Double(entry.reading.value)
+                let safe = numeric.isFinite ? numeric : 0
+                value["value"] = safe
+                value["description"] = numberFormatter.string(from: NSNumber(value: safe)) ?? ""
                 value["timeStamp"] = formatter.string(from: entry.timestamp)
                 if let status = TJFExporter.statusString(for: entry.reading.status) {
                     value["status"] = status

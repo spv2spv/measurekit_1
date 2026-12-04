@@ -36,7 +36,7 @@ enum Formatting {
         formatter.minimumFractionDigits = 0
         formatter.maximumFractionDigits = decimals(for: value)
 
-        return formatter.string(from: Double(value)) ?? String(format: "%.3f", value)
+        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.3f", value)
     }
 
     /// Formats a measured value with its unit.
