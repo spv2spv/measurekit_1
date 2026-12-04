@@ -73,27 +73,20 @@ ALLOWED_STATUS = {"invalid", "overrange", "underrange", "empty"}
 
 STATUS_NO_MEASUREMENT = 0x0800
 
+# Mirrors TJFExporter.unitXMLID(for:). The identifiers are the ones the testo
+# Smart binary actually emits (libclimatecommon_bl.so, see Docs/RE_PROTOCOL.md);
+# it has no kelvin, watt, ampere, volt, ohm, lux or decibel id, so those units
+# are exported without an xmlid.
 UNIT_XMLID = {
     "°C": "UNIT_DEG_C",
-    "°F": "UNIT_DEG_C",
-    "K": "UNIT_DEG_C",
+    "°F": "UNIT_DEG_F",
     "%": "UNIT_PERCENT",
     "%RH": "UNIT_PERCENT",
-    "hPa": "UNIT_MBAR",
+    "hPa": "UNIT_HPA",
     "mbar": "UNIT_MBAR",
     "bar": "UNIT_MBAR",
-    "Pa": "UNIT_MBAR",
+    "Pa": "UNIT_PA",
     "ppm": "UNIT_PPM",
-    "m/s": "UNIT_METER_PER_SECOND",
-    "km/h": "UNIT_KM_PER_HOUR",
-    "W": "UNIT_WATT",
-    "kW": "UNIT_WATT",
-    "A": "UNIT_AMPERE",
-    "V": "UNIT_VOLT",
-    "Ohm": "UNIT_OHM",
-    "lux": "UNIT_LUX",
-    "lx": "UNIT_LUX",
-    "dB": "UNIT_DECIBEL",
     "": "UNIT_NONE",
 }
 
@@ -148,7 +141,7 @@ def build_document(recording, registry):
             channel_type["xmlid"] = descriptor["xmlid"]
 
         unit = {"name": descriptor["unit"]}
-        if descriptor.get("xmlid") and descriptor["unit"] in UNIT_XMLID:
+        if descriptor["unit"] in UNIT_XMLID:
             unit["xmlid"] = UNIT_XMLID[descriptor["unit"]]
 
         values = []

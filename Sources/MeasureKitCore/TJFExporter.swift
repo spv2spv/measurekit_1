@@ -70,7 +70,7 @@ public struct TJFExporter {
             }
 
             var unit: [String: Any] = ["name": descriptor.unit]
-            if let xmlid = descriptor.xmlid, let unitXML = TJFExporter.unitXMLID(for: descriptor.unit) {
+            if let unitXML = TJFExporter.unitXMLID(for: descriptor.unit) {
                 unit["xmlid"] = unitXML
             }
 
@@ -133,20 +133,20 @@ public struct TJFExporter {
     }
 
     /// Maps a unit onto its ZIV mapping id.
+    ///
+    /// The identifiers are the ones the testo Smart binary actually emits
+    /// (recovered from `libclimatecommon_bl.so`, see Docs/RE_PROTOCOL.md):
+    /// there is no kelvin, watt, ampere, volt, ohm, lux or decibel id in that
+    /// table, so those units are exported without an `xmlid`.
     static func unitXMLID(for unit: String) -> String? {
         switch unit {
-        case "°C", "°F", "K": return "UNIT_DEG_C"
+        case "°C": return "UNIT_DEG_C"
+        case "°F": return "UNIT_DEG_F"
         case "%", "%RH": return "UNIT_PERCENT"
-        case "hPa", "mbar", "bar", "Pa": return "UNIT_MBAR"
+        case "hPa": return "UNIT_HPA"
+        case "mbar", "bar": return "UNIT_MBAR"
+        case "Pa": return "UNIT_PA"
         case "ppm": return "UNIT_PPM"
-        case "m/s": return "UNIT_METER_PER_SECOND"
-        case "km/h": return "UNIT_KM_PER_HOUR"
-        case "W", "kW": return "UNIT_WATT"
-        case "A": return "UNIT_AMPERE"
-        case "V": return "UNIT_VOLT"
-        case "Ohm": return "UNIT_OHM"
-        case "lux", "lx": return "UNIT_LUX"
-        case "dB": return "UNIT_DECIBEL"
         case "": return "UNIT_NONE"
         default: return nil
         }
@@ -155,12 +155,16 @@ public struct TJFExporter {
     static func timestampFormatter() -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
         return formatter
     }
 
     static func numberFormatter() -> NumberFormatter {
         let formatter = NumberFormatter()
+        // The schema expects a dot as the decimal separator; without this the
+        // formatter follows the device locale and writes "23,7".
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.numberStyle = .decimal
         formatter.usesGroupingSeparator = false
         formatter.maximumFractionDigits = 2

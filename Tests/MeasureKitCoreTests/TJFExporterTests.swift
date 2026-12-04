@@ -71,6 +71,18 @@ final class TJFExporterTests: XCTestCase {
         XCTAssertEqual(exported, 23.7, accuracy: 0.0001)
     }
 
+    func testMapsUnitsToSchemaIdentifiers() {
+        // Identifiers recovered from libclimatecommon_bl.so; there is no kelvin
+        // id in that table, so K stays without an xmlid.
+        XCTAssertEqual(TJFExporter.unitXMLID(for: "°C"), "UNIT_DEG_C")
+        XCTAssertEqual(TJFExporter.unitXMLID(for: "°F"), "UNIT_DEG_F")
+        XCTAssertEqual(TJFExporter.unitXMLID(for: "Pa"), "UNIT_PA")
+        XCTAssertEqual(TJFExporter.unitXMLID(for: "hPa"), "UNIT_HPA")
+        XCTAssertEqual(TJFExporter.unitXMLID(for: "mbar"), "UNIT_MBAR")
+        XCTAssertEqual(TJFExporter.unitXMLID(for: ""), "UNIT_NONE")
+        XCTAssertNil(TJFExporter.unitXMLID(for: "K"))
+    }
+
     func testMarksChannelsWithoutMeasurementAsEmpty() throws {
         let data = TJFExporter().export(recording: makeRecording(), registry: makeRegistry())
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
