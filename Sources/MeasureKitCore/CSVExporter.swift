@@ -37,14 +37,14 @@ public struct CSVExporter {
         if includesHeader {
             var header = ["Timestamp"]
             header.append(contentsOf: descriptors.map { "\($0.name) [\($0.unit)]" })
-            lines.append(header.joined(separator: separator))
+            lines.append(header.map(escaped).joined(separator: separator))
         }
 
         let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 
         for sample in recording.samples {
-            var row = [formatter.string(from: sample.timestamp)]
+            var row = [escaped(formatter.string(from: sample.timestamp))]
             for channelId in channelOrder {
                 let reading = sample.readings.first { $0.channelId == channelId }
                 if let reading, reading.hasValue {
@@ -57,5 +57,15 @@ public struct CSVExporter {
         }
 
         return lines.joined(separator: "\n")
+    }
+
+    /// Quotes a field that would otherwise break the table.
+    private func escaped(_ field: String) -> String {
+        guard field.contains(separator)
+            || field.contains("\"")
+            || field.contains("\n")
+            || field.contains("\r")
+        else { return field }
+        return "\"" + field.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 }

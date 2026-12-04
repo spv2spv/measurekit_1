@@ -69,11 +69,17 @@ public final class RecordingStore: @unchecked Sendable {
     }
 
     /// Starts a new recording for an instrument.
+    ///
+    /// A recording that is still running is finished first, so its samples are
+    /// never lost silently.
     @discardableResult
     public func startRecording(
         title: String,
         instrument: TestoInstrumentIdentity
     ) -> MeasurementRecording {
+        if activeRecording != nil {
+            stopRecording()
+        }
         let recording = MeasurementRecording(
             title: title,
             instrument: instrument,
@@ -86,9 +92,9 @@ public final class RecordingStore: @unchecked Sendable {
 
     /// Appends a measurement frame to the active recording.
     public func append(_ readings: [TestoChannelReading], timestamp: Date = Date()) {
-        guard var recording = activeRecording else { return }
-        recording.samples.append(MeasurementSample(timestamp: timestamp, readings: readings))
-        activeRecording = recording
+        // Mutating through the optional avoids copying the whole sample array
+        // on every frame (copy-on-write would copy once per append).
+        activeRecording?.samples.append(MeasurementSample(timestamp: timestamp, readings: readings))
     }
 
     /// Finishes the active recording and stores it.
@@ -120,19 +126,44 @@ public final class RecordingStore: @unchecked Sendable {
     public func load() {
         guard let fileURL else { return }
         guard let data = try? Data(contentsOf: fileURL) else { return }
+
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        if let stored = try? decoder.decode([MeasurementRecording].self, from: data) {
-            recordings = stored
-            onChange?()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let text = try container.decode(String.self)
+            if let date = fractional.date(from: text) ?? plain.date(from: text) {
+                return date
+            }
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unsupported date: \(text)"
+            )
         }
+
+        guard let stored = try? decoder.decode([MeasurementRecording].self, from: data) else {
+            return
+        }
+        recordings = stored.sorted { $0.startedAt > $1.startedAt }
+        onChange?()
     }
 
     /// Writes the recordings to disk.
     public func persist() {
         guard let fileURL else { return }
+
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+
         let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            try container.encode(formatter.string(from: date))
+        }
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(recordings) else { return }
         try? data.write(to: fileURL, options: .atomic)

@@ -24,6 +24,18 @@ public enum TestoQuantity: String, Codable, Sendable, CaseIterable {
     case gasQuality
     case radiation
     case unknown
+
+    /// Unknown quantities decode to `.unknown` instead of failing the whole
+    /// registry: a profile written for a newer build must not be dropped.
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = TestoQuantity(rawValue: raw) ?? .unknown
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
 }
 
 /// Description of a single channel of an instrument.
@@ -82,13 +94,15 @@ public struct TestoChannelRegistry: Codable, Equatable, Sendable {
     public func channels(forModel modelIdentifier: String) -> [TestoChannelDescriptor] {
         if let exact = profiles[modelIdentifier] { return exact }
         let lowered = modelIdentifier.lowercased()
-        for (key, value) in profiles where key.lowercased() == lowered {
-            return value
+        if let match = profiles.first(where: { $0.key.lowercased() == lowered }) {
+            return match.value
         }
-        for (key, value) in profiles where lowered.hasPrefix(key.lowercased()) {
-            return value
-        }
-        return []
+        // The longest prefix wins, so "testo 550s" is not captured by "testo"
+        // and the result does not depend on dictionary ordering.
+        let candidates = profiles
+            .filter { !$0.key.isEmpty && lowered.hasPrefix($0.key.lowercased()) }
+            .sorted { $0.key.count > $1.key.count }
+        return candidates.first?.value ?? []
     }
 
     /// Returns the description of a channel of a model, if it is known.
