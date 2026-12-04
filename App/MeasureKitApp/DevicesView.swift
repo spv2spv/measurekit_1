@@ -26,7 +26,7 @@ struct DevicesView: View {
             .listStyle(.insetGrouped)
             .navigationTitle("Devices")
             .navigationDestination(for: UUID.self) { deviceId in
-                if let device = model.discoveredDevices.first(where: { $0.id == deviceId }) {
+                if let device = model.device(withId: deviceId) {
                     LiveMeasurementView(device: device)
                 } else {
                     ContentUnavailableView(
@@ -117,7 +117,7 @@ struct DevicesView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                    .disabled(model.connectionState == .ready)
+                    .disabled(model.connectionState == .ready || model.connectionState == .connecting)
                 }
             }
         } header: {

@@ -50,6 +50,15 @@ struct LiveMeasurementView: View {
 
     private var valuesSection: some View {
         Section("Current values") {
+            if let last = model.lastMeasurementAt {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let age = context.date.timeIntervalSince(last)
+                    Text(age < 2 ? "Live" : "Last frame \(Int(age)) s ago")
+                        .font(.caption)
+                        .foregroundStyle(age < 2 ? Color.green : Color.orange)
+                }
+            }
+
             if model.channels.isEmpty {
                 Text("Waiting for the first measurement of the instrument …")
                     .foregroundStyle(.secondary)

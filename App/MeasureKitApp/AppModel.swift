@@ -83,6 +83,10 @@ final class AppModel: ObservableObject {
     /// The last property reply of the instrument, shown for diagnostics.
     @Published private(set) var lastPropertyReply: String?
 
+    /// Moment the last measurement frame arrived; the live screen uses it to
+    /// show that the values have gone stale.
+    @Published private(set) var lastMeasurementAt: Date?
+
     /// The last error that is shown as an alert.
     @Published var errorMessage: String?
 
@@ -155,6 +159,15 @@ final class AppModel: ObservableObject {
         }
 
         return result
+    }
+
+    /// The device with the given identifier, connected or discovered.
+    ///
+    /// The discovered list is cleared on every scan, so the live screen must
+    /// not depend on it alone.
+    func device(withId id: UUID) -> TestoBLEDevice? {
+        if let connectedDevice, connectedDevice.id == id { return connectedDevice }
+        return discoveredDevices.first { $0.id == id }
     }
 
     /// The last reading of a channel, if the channel has been reported.
@@ -234,6 +247,7 @@ final class AppModel: ObservableObject {
         )
         channelReadings = [:]
         recentFrames = []
+        lastMeasurementAt = nil
         connectionState = .connecting
         central.connect(to: device)
     }
@@ -394,6 +408,7 @@ final class AppModel: ObservableObject {
     }
 
     private func handle(measurement: TestoMeasurementSet, at date: Date) {
+        lastMeasurementAt = date
         for reading in measurement.readings {
             channelReadings[reading.channelId] = reading
         }
