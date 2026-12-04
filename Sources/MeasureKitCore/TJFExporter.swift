@@ -27,7 +27,11 @@ public struct TJFExporter {
 
     /// Builds the JSON document of a recording.
     public func export(recording: MeasurementRecording, registry: TestoChannelRegistry = .empty) -> Data {
+        // The schema requires a non-empty channel list, so an empty recording
+        // must not produce a file at all.
+        guard !recording.samples.isEmpty else { return Data() }
         let document = makeDocument(recording: recording, registry: registry)
+        guard !document.isEmpty else { return Data() }
         // The document is built as a dictionary because the Testo JSON format
         // mixes objects, arrays and free-form additional data.
         let options: JSONSerialization.WritingOptions = [.prettyPrinted, .sortedKeys]
@@ -52,6 +56,8 @@ public struct TJFExporter {
                 grouped[reading.channelId]?.append((reading, sample.timestamp))
             }
         }
+
+        guard !channelOrder.isEmpty else { return [:] }
 
         let formatter = TJFExporter.timestampFormatter()
         let numberFormatter = TJFExporter.numberFormatter()

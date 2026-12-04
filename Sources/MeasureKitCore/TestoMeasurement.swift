@@ -31,7 +31,7 @@ public struct TestoChannelReading: Codable, Equatable, Hashable, Sendable, Ident
     /// Any other status word is treated as "has value"; the raw word stays
     /// available through `status` so that overrange and underrange conditions
     /// can be classified once the instrument specific tables are known.
-    public var hasValue: Bool { status != TestoValueStatus.noMeasurement }
+    public var hasValue: Bool { (status & TestoValueStatus.noMeasurement) == 0 }
 }
 
 /// A decoded measurement frame: the property name and all channel values.

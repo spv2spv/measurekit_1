@@ -125,6 +125,7 @@ struct RecordDetailView: View {
         let csvURL = directory.appendingPathComponent("\(base).csv")
 
         let tjfData = TJFExporter().export(recording: recording, registry: model.registry)
+        guard !tjfData.isEmpty else { return nil }
         do {
             try tjfData.write(to: tjfURL, options: .atomic)
         } catch {

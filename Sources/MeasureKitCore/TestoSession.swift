@@ -96,6 +96,9 @@ public final class TestoSession {
     private let parser = TestoFrameParser()
     private var nextSequence: UInt8 = 0
     private var handshakeFinished = false
+    /// Bumped on every `start`, so a delayed resubscribe cannot land on a
+    /// newer connection.
+    private var handshakeGeneration = 0
 
     public init(transport: TestoTransport) {
         self.transport = transport
@@ -109,6 +112,7 @@ public final class TestoSession {
 
     /// Opens the connection to the instrument.
     public func start(identifier: UUID) {
+        handshakeGeneration &+= 1
         handshakeFinished = false
         nextSequence = 0
         parser.reset()
@@ -195,8 +199,12 @@ public final class TestoSession {
         nextSequence = 0x05
 
         let delay = resubscribeDelay
+        let generation = handshakeGeneration
         scheduler.schedule(after: delay) { [weak self] in
-            guard let self, self.state == .ready else { return }
+            guard let self,
+                  self.state == .ready,
+                  self.handshakeGeneration == generation
+            else { return }
             for frame in TestoHandshake.resubscribeSequence() {
                 self.send(frame)
             }
