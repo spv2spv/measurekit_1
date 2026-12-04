@@ -19,18 +19,32 @@ public final class TestoBLECentral: NSObject {
     public var onTransportDisconnected: ((TestoBLETransport) -> Void)?
     /// Called for errors that are not bound to a single instrument.
     public var onError: ((String) -> Void)?
+    /// Called whenever a scan actually starts or stops.
+    public var onScanStateChange: ((Bool) -> Void)?
 
     /// Instruments found during the current scan.
     public private(set) var discoveredDevices: [TestoBLEDevice] = []
 
+    /// Whether a scan is currently running.
+    public var isScanningNow: Bool { isScanning }
+
+    /// How long a connection attempt may take before it is cancelled.
+    public var connectionTimeout: TimeInterval = 10
+
     private var central: CBCentralManager!
+    private let callbackQueue: DispatchQueue
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var transports: [UUID: TestoBLETransport] = [:]
     private var isScanning = false
+    /// `true` while the user wants a scan, even if Bluetooth is not ready yet.
+    private var wantsScan = false
+    private var scanServiceFilter: CBUUID?
+    private var connectionTimeouts: [UUID: DispatchWorkItem] = [:]
 
     /// - Parameter queue: the queue on which the CoreBluetooth callbacks are
     ///   delivered. The default is the main queue.
     public init(queue: DispatchQueue = .main) {
+        callbackQueue = queue
         super.init()
         central = CBCentralManager(
             delegate: self,
@@ -41,26 +55,24 @@ public final class TestoBLECentral: NSObject {
 
     /// Starts a scan for instruments.
     ///
+    /// When Bluetooth is still starting up the scan is remembered and begins
+    /// as soon as the manager reports `.poweredOn`.
+    ///
     /// - Parameter serviceFilter: when set, only peripherals that advertise
     ///   this service are reported.
     public func startScan(serviceFilter: CBUUID? = TestoGATT.service) {
-        guard central.state == .poweredOn else {
-            onError?("Bluetooth is not ready: \(central.state.rawValue)")
-            return
-        }
-        discoveredDevices.removeAll()
-        isScanning = true
-        central.scanForPeripherals(
-            withServices: serviceFilter.map { [$0] },
-            options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
-        )
+        wantsScan = true
+        scanServiceFilter = serviceFilter
+        beginScanIfPossible()
     }
 
     /// Stops the scan.
     public func stopScan() {
+        wantsScan = false
         guard isScanning else { return }
         isScanning = false
         central.stopScan()
+        onScanStateChange?(false)
     }
 
     /// Connects to an instrument that was found while scanning.
@@ -69,18 +81,54 @@ public final class TestoBLECentral: NSObject {
             onError?("The instrument is no longer known")
             return
         }
+        scheduleConnectionTimeout(for: peripheral)
         central.connect(peripheral, options: nil)
     }
 
     /// Closes the connection to an instrument.
     public func disconnect(from device: TestoBLEDevice) {
         guard let peripheral = peripherals[device.id] else { return }
+        cancelConnectionTimeout(for: peripheral.identifier)
         central.cancelPeripheralConnection(peripheral)
     }
 
     /// The transport of a connected instrument, if it exists.
     public func transport(for device: TestoBLEDevice) -> TestoBLETransport? {
         transports[device.id]
+    }
+
+    // MARK: - Internals
+
+    private func beginScanIfPossible() {
+        guard wantsScan, !isScanning, central.state == .poweredOn else { return }
+        discoveredDevices.removeAll()
+        isScanning = true
+        onScanStateChange?(true)
+        central.scanForPeripherals(
+            withServices: scanServiceFilter.map { [$0] },
+            options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
+        )
+    }
+
+    /// Cancels a connection attempt that never produced a callback.
+    private func scheduleConnectionTimeout(for peripheral: CBPeripheral) {
+        let identifier = peripheral.identifier
+        connectionTimeouts[identifier]?.cancel()
+
+        let work = DispatchWorkItem { [weak self, weak peripheral] in
+            guard let self, let peripheral else { return }
+            guard self.transports[identifier] == nil else { return }
+            self.connectionTimeouts[identifier] = nil
+            self.onError?("The connection to the instrument timed out")
+            self.central.cancelPeripheralConnection(peripheral)
+        }
+        connectionTimeouts[identifier] = work
+        callbackQueue.asyncAfter(deadline: .now() + connectionTimeout, execute: work)
+    }
+
+    private func cancelConnectionTimeout(for identifier: UUID) {
+        connectionTimeouts[identifier]?.cancel()
+        connectionTimeouts[identifier] = nil
     }
 }
 
@@ -90,14 +138,20 @@ extension TestoBLECentral: CBCentralManagerDelegate {
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
         switch central.state {
         case .poweredOn:
-            break
+            beginScanIfPossible()
         case .poweredOff:
+            isScanning = false
+            onScanStateChange?(false)
             onError?("Bluetooth is switched off")
         case .unauthorized:
+            isScanning = false
+            onScanStateChange?(false)
             onError?("Bluetooth access is not authorised")
         case .unsupported:
             onError?("Bluetooth is not supported on this device")
         case .resetting:
+            isScanning = false
+            onScanStateChange?(false)
             onError?("Bluetooth is resetting")
         case .unknown:
             onError?("The Bluetooth state is unknown")
@@ -138,7 +192,19 @@ extension TestoBLECentral: CBCentralManagerDelegate {
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        cancelConnectionTimeout(for: peripheral.identifier)
+
+        // A reconnect reuses the peripheral but must not keep the old transport
+        // and its observers alive.
+        if let existing = transports[peripheral.identifier] {
+            existing.notifyDisconnected()
+            transports[peripheral.identifier] = nil
+        }
+
         let transport = TestoBLETransport(peripheral: peripheral, central: central)
+        transport.onError = { [weak self] message in
+            self?.onError?(message)
+        }
         transports[peripheral.identifier] = transport
 
         transport.onStateChange = { [weak self] state in
@@ -161,6 +227,7 @@ extension TestoBLECentral: CBCentralManagerDelegate {
         didFailToConnect peripheral: CBPeripheral,
         error: Error?
     ) {
+        cancelConnectionTimeout(for: peripheral.identifier)
         let reason = error?.localizedDescription ?? "The connection failed"
         transports[peripheral.identifier]?.notifyState(.failed(reason))
         transports[peripheral.identifier] = nil
@@ -172,6 +239,7 @@ extension TestoBLECentral: CBCentralManagerDelegate {
         didDisconnectPeripheral peripheral: CBPeripheral,
         error: Error?
     ) {
+        cancelConnectionTimeout(for: peripheral.identifier)
         let transport = transports[peripheral.identifier]
         transport?.notifyDisconnected()
         transports[peripheral.identifier] = nil

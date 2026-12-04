@@ -195,9 +195,11 @@ final class AppModel: ObservableObject {
         }
 
         discoveredDevices.removeAll()
-        isScanning = true
-        connectionState = .discovering
         central.startScan()
+        isScanning = central.isScanningNow
+        if isScanning {
+            connectionState = .discovering
+        }
     }
 
     /// Stops the search for instruments.
@@ -213,7 +215,13 @@ final class AppModel: ObservableObject {
 
     /// Connects to an instrument that was found while scanning.
     func connect(to device: TestoBLEDevice) {
-        guard connectionState != .ready else { return }
+        guard connectionState != .ready, connectionState != .connecting else { return }
+
+        // Replacing a connected instrument is a single operation: the old link
+        // is closed before the new one is opened.
+        if let connectedDevice, connectedDevice.id != device.id {
+            disconnect()
+        }
 
         stopScan()
         connectedDevice = device
@@ -320,6 +328,16 @@ final class AppModel: ObservableObject {
             self?.handleTransportDisconnected(transport)
         }
 
+        central.onScanStateChange = { [weak self] scanning in
+            guard let self else { return }
+            self.isScanning = scanning
+            if scanning {
+                self.connectionState = .discovering
+            } else if self.connectionState == .discovering {
+                self.connectionState = .idle
+            }
+        }
+
         central.onError = { [weak self] message in
             guard let self else { return }
             self.errorMessage = message
@@ -384,8 +402,33 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Reads the identity properties once the session is up. Without this the
+    /// serial number and the firmware version stay empty in the TJF export.
+    private func requestInstrumentIdentity() {
+        guard let session else { return }
+        session.readProperty("DeviceInfo")
+        session.readProperty("FirmwareVersion")
+        session.readProperty("Serial")
+    }
+
     private func handle(propertyReply: TestoPropertyReply) {
         lastPropertyReply = "\(propertyReply.property) → \(Formatting.hex(propertyReply.rawValue))"
+
+        // String valued properties are `u32 length + bytes`, the same shape the
+        // request uses.
+        var reader = ByteReader(propertyReply.rawValue)
+        guard let value = try? reader.readString(), !value.isEmpty else { return }
+        guard var identity = instrument else { return }
+
+        switch propertyReply.property {
+        case "FirmwareVersion", "BleFirmwareVersion":
+            identity.firmwareVersion = value
+        case "Serial":
+            identity.serialNumber = value
+        default:
+            return
+        }
+        instrument = identity
     }
 
     private func handle(rawFrame frame: TestoFrame) {
@@ -406,6 +449,8 @@ final class AppModel: ObservableObject {
         connectionState = state
 
         switch state {
+        case .ready:
+            requestInstrumentIdentity()
         case .failed(let reason):
             errorMessage = reason
         case .disconnected:

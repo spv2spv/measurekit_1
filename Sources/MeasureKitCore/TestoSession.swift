@@ -190,6 +190,9 @@ public final class TestoSession: @unchecked Sendable {
         for frame in TestoHandshake.startupSequence() {
             send(frame)
         }
+        // The handshake already used flags 0x00 and the resubscribe group uses
+        // 0x01/0x04; property reads start after them.
+        nextSequence = 0x05
 
         let delay = resubscribeDelay
         scheduler.schedule(after: delay) { [weak self] in

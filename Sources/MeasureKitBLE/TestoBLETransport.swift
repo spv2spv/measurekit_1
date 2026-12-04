@@ -20,12 +20,18 @@ public final class TestoBLETransport: NSObject, TestoTransport {
     /// Signal strength of the last connection attempt.
     public private(set) var rssi: Int = 0
 
+    /// Called for errors that do not invalidate the link, such as a failed
+    /// write. Fatal problems still arrive as a `.failed` state.
+    public var onError: ((String) -> Void)?
+
     private let peripheral: CBPeripheral
     private let central: CBCentralManager
     private var writeCharacteristic: CBCharacteristic?
     private var notifyCharacteristic: CBCharacteristic?
     private var isReady = false
     private var isDisconnectNotified = false
+    /// Chunks queued while the peripheral could not accept a write.
+    private var pendingWrites: [[UInt8]] = []
     private var stateObservers: [(TestoConnectionState) -> Void] = []
     private var dataObservers: [([UInt8]) -> Void] = []
 
@@ -60,10 +66,37 @@ public final class TestoBLETransport: NSObject, TestoTransport {
 
     public func send(_ bytes: [UInt8]) {
         guard let characteristic = writeCharacteristic else { return }
+
         let type: CBCharacteristicWriteType = characteristic.properties.contains(.write)
             ? .withResponse
             : .withoutResponse
-        peripheral.writeValue(Data(bytes), for: characteristic, type: type)
+        guard type == .withResponse || characteristic.properties.contains(.writeWithoutResponse) else {
+            onError?("The write characteristic accepts neither write nor writeWithoutResponse")
+            return
+        }
+
+        // A characteristic cannot take more than the negotiated MTU in one go.
+        let limit = max(20, peripheral.maximumWriteValueLength(for: type))
+        var offset = 0
+        while offset < bytes.count {
+            let end = min(offset + limit, bytes.count)
+            write(Array(bytes[offset..<end]), to: characteristic, type: type)
+            offset = end
+        }
+    }
+
+    /// Writes one chunk, queueing it when a response-less write would overrun
+    /// the peripheral's buffer.
+    private func write(_ chunk: [UInt8], to characteristic: CBCharacteristic, type: CBCharacteristicWriteType) {
+        guard type == .withoutResponse else {
+            peripheral.writeValue(Data(chunk), for: characteristic, type: type)
+            return
+        }
+        guard peripheral.canSendWriteWithoutResponse else {
+            pendingWrites.append(chunk)
+            return
+        }
+        peripheral.writeValue(Data(chunk), for: characteristic, type: .withoutResponse)
     }
 
     // MARK: - Connection
@@ -99,6 +132,7 @@ public final class TestoBLETransport: NSObject, TestoTransport {
     func notifyDisconnected() {
         guard !isDisconnectNotified else { return }
         isDisconnectNotified = true
+        pendingWrites.removeAll()
         notifyState(.disconnected)
     }
 
@@ -145,8 +179,9 @@ extension TestoBLETransport: CBPeripheralDelegate {
             }
         }
 
-        if writeCharacteristic == nil {
-            notifyState(.failed("The instrument does not expose the write characteristic"))
+        guard writeCharacteristic != nil, notifyCharacteristic != nil else {
+            notifyState(.failed("The instrument does not expose both FFF1 and FFF2"))
+            return
         }
     }
 
@@ -159,7 +194,11 @@ extension TestoBLETransport: CBPeripheralDelegate {
             notifyState(.failed("Notification subscription failed: \(error.localizedDescription)"))
             return
         }
-        guard characteristic.isNotifying, !isReady else { return }
+        guard characteristic.uuid == TestoGATT.notify,
+              characteristic.isNotifying,
+              writeCharacteristic != nil,
+              !isReady
+        else { return }
         isReady = true
         notifyState(.ready)
     }
@@ -179,7 +218,13 @@ extension TestoBLETransport: CBPeripheralDelegate {
 
     public func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         if let error {
-            notifyState(.failed("Write failed: \(error.localizedDescription)"))
+            onError?("Write failed: \(error.localizedDescription)")
         }
+    }
+
+    public func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        guard let characteristic = writeCharacteristic, !pendingWrites.isEmpty else { return }
+        let chunk = pendingWrites.removeFirst()
+        peripheral.writeValue(Data(chunk), for: characteristic, type: .withoutResponse)
     }
 }
