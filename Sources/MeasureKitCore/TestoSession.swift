@@ -66,7 +66,7 @@ public final class MainQueueScheduler: TestoScheduler {
 ///
 /// The session owns the frame parser and the handshake state machine. It is
 /// transport agnostic, so it can be tested without any radio hardware.
-public final class TestoSession: @unchecked Sendable {
+public final class TestoSession {
     /// Called for every decoded measurement frame.
     public var onMeasurement: ((TestoMeasurementSet, Date) -> Void)?
     /// Called for every decoded property reply.

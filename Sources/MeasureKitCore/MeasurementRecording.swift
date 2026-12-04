@@ -50,7 +50,7 @@ public struct MeasurementRecording: Codable, Equatable, Sendable, Identifiable {
 }
 
 /// Collects recordings and persists them as JSON in the app container.
-public final class RecordingStore: @unchecked Sendable {
+public final class RecordingStore {
     /// All known recordings, newest first.
     public private(set) var recordings: [MeasurementRecording] = []
 
@@ -62,6 +62,12 @@ public final class RecordingStore: @unchecked Sendable {
 
     private let fileURL: URL?
     private let now: () -> Date
+
+    /// Where the running recording is snapshotted, so that a termination in
+    /// the background does not lose it.
+    private var activeSnapshotURL: URL? {
+        fileURL?.appendingPathExtension("active")
+    }
 
     public init(fileURL: URL? = nil, now: @escaping () -> Date = Date.init) {
         self.fileURL = fileURL
@@ -105,7 +111,21 @@ public final class RecordingStore: @unchecked Sendable {
         recordings.insert(recording, at: 0)
         onChange?()
         persist()
+        removeActiveSnapshot()
         return recording
+    }
+
+    /// Writes the running recording to disk without finishing it.
+    public func persistActiveSnapshot() {
+        guard let url = activeSnapshotURL, let recording = activeRecording else { return }
+        let encoder = makeEncoder()
+        guard let data = try? encoder.encode(recording) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private func removeActiveSnapshot() {
+        guard let url = activeSnapshotURL else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 
     /// Removes a recording.
@@ -145,9 +165,20 @@ public final class RecordingStore: @unchecked Sendable {
             )
         }
 
-        guard let stored = try? decoder.decode([MeasurementRecording].self, from: data) else {
+        guard var stored = try? decoder.decode([MeasurementRecording].self, from: data) else {
             return
         }
+
+        // A snapshot left behind by a termination in the background becomes a
+        // finished recording instead of being lost.
+        if let url = activeSnapshotURL,
+           let snapshotData = try? Data(contentsOf: url),
+           let snapshot = try? decoder.decode(MeasurementRecording.self, from: snapshotData),
+           !stored.contains(where: { $0.id == snapshot.id }) {
+            stored.append(snapshot)
+            removeActiveSnapshot()
+        }
+
         recordings = stored.sorted { $0.startedAt > $1.startedAt }
         onChange?()
     }
@@ -155,17 +186,20 @@ public final class RecordingStore: @unchecked Sendable {
     /// Writes the recordings to disk.
     public func persist() {
         guard let fileURL else { return }
+        let encoder = makeEncoder()
+        guard let data = try? encoder.encode(recordings) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+    }
 
+    private func makeEncoder() -> JSONEncoder {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .custom { date, encoder in
             var container = encoder.singleValueContainer()
             try container.encode(formatter.string(from: date))
         }
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(recordings) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        return encoder
     }
 }

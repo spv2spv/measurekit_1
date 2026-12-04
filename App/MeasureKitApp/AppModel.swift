@@ -299,6 +299,9 @@ final class AppModel: ObservableObject {
     /// Called when the application moves into the background.
     func applicationDidEnterBackground() {
         persistRecordings()
+        // A suspended app can be terminated; the running recording would be
+        // lost otherwise.
+        store.persistActiveSnapshot()
     }
 
     // MARK: - Bluetooth authorisation

@@ -58,7 +58,7 @@ public enum TestoFrameError: Error, Equatable {
 /// Notifications on the BLE characteristic may deliver a single frame split
 /// across several packets, so incoming bytes are buffered until a whole
 /// frame is available.
-public final class TestoFrameParser: @unchecked Sendable {
+public final class TestoFrameParser {
     /// Upper bound for the payload length.
     ///
     /// The length field is four bytes wide, so a corrupted header (or a frame
