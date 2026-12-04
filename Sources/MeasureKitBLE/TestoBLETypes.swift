@@ -58,7 +58,6 @@ public enum TestoBluetoothAuthorization {
         case .denied: return "Bluetooth access is denied"
         case .restricted: return "Bluetooth access is restricted"
         case .notDetermined: return "Bluetooth access has not been requested yet"
-        case .unsupported: return "Bluetooth is not supported on this device"
         @unknown default: return "Unknown Bluetooth state"
         }
     }

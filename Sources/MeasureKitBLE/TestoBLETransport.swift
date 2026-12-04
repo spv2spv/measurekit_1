@@ -51,7 +51,7 @@ public final class TestoBLETransport: NSObject, TestoTransport {
     }
 
     public func disconnect() {
-        if central.isConnected(peripheral) {
+        if peripheral.state == .connected || peripheral.state == .connecting {
             central.cancelPeripheralConnection(peripheral)
         } else {
             notifyDisconnected()
@@ -70,7 +70,7 @@ public final class TestoBLETransport: NSObject, TestoTransport {
 
     /// Opens the link to the peripheral.
     public func connect() {
-        guard !central.isConnected(peripheral) else { return }
+        guard peripheral.state != .connected, peripheral.state != .connecting else { return }
         notifyState(.connecting)
         central.connect(peripheral, options: nil)
     }
