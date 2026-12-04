@@ -134,8 +134,8 @@ final class TestoSessionTests: XCTestCase {
 
         XCTAssertEqual(transport.sent.count, 7)
         XCTAssertEqual(transport.sent[5][0], TestoCommand.get.rawValue)
-        XCTAssertEqual(transport.sent[5][1], 0x00)
-        XCTAssertEqual(transport.sent[6][1], 0x01)
+        XCTAssertEqual(transport.sent[5][1], 0x05)
+        XCTAssertEqual(transport.sent[6][1], 0x06)
     }
 
     func testKeepsFramesAfterAnUndecodableOne() {
