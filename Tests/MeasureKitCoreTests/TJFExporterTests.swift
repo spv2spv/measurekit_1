@@ -65,7 +65,10 @@ final class TJFExporterTests: XCTestCase {
 
         let values = try XCTUnwrap(channels[0]["values"] as? [[String: Any]])
         XCTAssertEqual(values.count, 1)
-        XCTAssertEqual(values[0]["value"] as? Double, 23.7)
+        // The reading is a Float, so 23.7 travels as 23.700000762939453 once it
+        // becomes a Double; compare with the precision of the wire type.
+        let exported = try XCTUnwrap(values[0]["value"] as? Double)
+        XCTAssertEqual(exported, 23.7, accuracy: 0.0001)
     }
 
     func testMarksChannelsWithoutMeasurementAsEmpty() throws {

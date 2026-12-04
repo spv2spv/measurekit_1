@@ -385,7 +385,7 @@ final class AppModel: ObservableObject {
     }
 
     private func handle(propertyReply: TestoPropertyReply) {
-        lastPropertyReply = "\(reply.property) → \(Formatting.hex(reply.rawValue))"
+        lastPropertyReply = "\(propertyReply.property) → \(Formatting.hex(propertyReply.rawValue))"
     }
 
     private func handle(rawFrame: TestoFrame) {
