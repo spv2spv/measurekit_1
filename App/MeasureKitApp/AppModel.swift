@@ -388,7 +388,7 @@ final class AppModel: ObservableObject {
         lastPropertyReply = "\(propertyReply.property) → \(Formatting.hex(propertyReply.rawValue))"
     }
 
-    private func handle(rawFrame: TestoFrame) {
+    private func handle(rawFrame frame: TestoFrame) {
         let diagnostic = FrameDiagnostic(
             timestamp: Date(),
             command: frame.command,
