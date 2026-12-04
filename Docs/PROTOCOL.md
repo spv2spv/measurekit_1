@@ -4,6 +4,12 @@
 источник каждого утверждения. Всё, что здесь записано, проверено референсной реализацией
 `tools/protocol_verify.py` и тестами `Tests/MeasureKitCoreTests`.
 
+> **Уточнение по названиям.** Имена команд ниже (`sessionStart`, `sessionStartAlt`,
+> `propertyReply`, `push`) — рабочие названия MeasureKit. По разбору нативного слоя
+> testo Smart это типы SACP: `CONNECT` (`0x56`), `ENDIANNESS` (`0x20`), `SUCCESS`
+> (`0x07`), `NOTIFICATION` (`0x10`); `0x04` — `GET`, `0x11` — `SUBSCRIBE`.
+> Полная таблица и подтверждения — в [RE_PROTOCOL.md](RE_PROTOCOL.md).
+
 ## GATT-профиль
 
 | Элемент | UUID | Роль |

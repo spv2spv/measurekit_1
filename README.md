@@ -57,6 +57,8 @@ measurekit/
 ├── Tests/MeasureKitCoreTests/       Тесты на верифицированных байтовых векторах
 ├── tools/
 │   ├── protocol_verify.py           Референсная реализация протокола на Python + проверки
+│   ├── decode_channelinfo.py        Декодер Measurement.Channels (из реверса)
+│   ├── re/                          Инструменты разбора ELF/ARM64, которыми сделан реверс
 │   └── make_icon.py                 Генератор иконки приложения
 ├── App/MeasureKitApp/               SwiftUI-приложение
 ├── project.yml                      XcodeGen-спецификация проекта
@@ -69,6 +71,9 @@ measurekit/
 | Документ | О чём |
 |---|---|
 | [Docs/PROTOCOL.md](Docs/PROTOCOL.md) | Формат кадра, CRC, команды, handshake, байтовые векторы |
+| [Docs/RE_PROTOCOL.md](Docs/RE_PROTOCOL.md) | Реверс нативного слоя testo Smart: полная таблица типов SACP, CRC, свойства (исправляет названия команд в PROTOCOL.md) |
+| [Docs/RE_PROPERTIES.md](Docs/RE_PROPERTIES.md) | Словарь строковых свойств SACP по библиотекам: имя, формат, GET/PUT |
+| [Docs/RE_CHANNELS.md](Docs/RE_CHANNELS.md) | Каналы 55x: почему `channelId` не восстанавливается статически и что для этого нужно |
 | [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md) | Слои, поток данных, точки расширения |
 | [Docs/DEVICE_PROFILES.md](Docs/DEVICE_PROFILES.md) | Как заполнить таблицу каналов приборов |
 | [Docs/TESTING.md](Docs/TESTING.md) | План проверки на реальном приборе |
