@@ -101,7 +101,7 @@ final class TestoSessionTests: XCTestCase {
         payload.append(contentsOf: [0x00, 0x00, 0x40, 0x41])  // 12.0f
         payload.append(contentsOf: [0x00, 0x00])
 
-        let frame = TestoFrame(command: TestoCommand.push.rawValue, sequence: 0x80, payload: payload)
+        let frame = TestoFrame(command: TestoCommand.notification.rawValue, sequence: 0x80, payload: payload)
 
         var received: TestoMeasurementSet?
         session.onMeasurement = { measurements, _ in received = measurements }
@@ -133,7 +133,7 @@ final class TestoSessionTests: XCTestCase {
         session.readProperty("Device.Serial")
 
         XCTAssertEqual(transport.sent.count, 7)
-        XCTAssertEqual(transport.sent[5][0], TestoCommand.readProperty.rawValue)
+        XCTAssertEqual(transport.sent[5][0], TestoCommand.get.rawValue)
         XCTAssertEqual(transport.sent[5][1], 0x00)
         XCTAssertEqual(transport.sent[6][1], 0x01)
     }
@@ -148,7 +148,7 @@ final class TestoSessionTests: XCTestCase {
         // A push frame that does not carry Measurement.Values.
         var bogus = TestoProperty.encodeName("Something.Else")
         bogus.append(contentsOf: [0x00])
-        let bad = TestoFrame(command: TestoCommand.push.rawValue, sequence: 0x80, payload: bogus)
+        let bad = TestoFrame(command: TestoCommand.notification.rawValue, sequence: 0x80, payload: bogus)
 
         var payload: [UInt8] = [18, 0, 0, 0]
         payload.append(contentsOf: Array("Measurement.Values".utf8))
@@ -156,7 +156,7 @@ final class TestoSessionTests: XCTestCase {
         payload.append(contentsOf: [0x01, 0x00, 0x00, 0x00])
         payload.append(contentsOf: [0x00, 0x00, 0x40, 0x41])
         payload.append(contentsOf: [0x00, 0x00])
-        let good = TestoFrame(command: TestoCommand.push.rawValue, sequence: 0x81, payload: payload)
+        let good = TestoFrame(command: TestoCommand.notification.rawValue, sequence: 0x81, payload: payload)
 
         transport.deliver(bad.encoded() + good.encoded())
 

@@ -165,10 +165,10 @@ public final class TestoSession: @unchecked Sendable {
             onRawFrame?(frame)
             do {
                 switch frame.command {
-                case TestoCommand.push.rawValue:
+                case TestoCommand.notification.rawValue:
                     let measurements = try TestoMeasurementDecoder.decodeValues(payload: frame.payload)
                     onMeasurement?(measurements, Date())
-                case TestoCommand.propertyReply.rawValue:
+                case TestoCommand.success.rawValue:
                     let reply = try TestoProperty.decodeReply(payload: frame.payload)
                     onPropertyReply?(reply)
                 default:
