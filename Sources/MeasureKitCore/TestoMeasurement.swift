@@ -86,6 +86,12 @@ public enum TestoMeasurementDecoder {
         }
 
         let count = Int(try reader.readUInt32LE())
+        // Each channel takes ten bytes. Validate before reserving: the count
+        // comes straight from the wire and 0xFFFFFFFF would try to allocate
+        // tens of gigabytes.
+        guard count <= 512, reader.remaining >= count * 10 else {
+            throw TestoDecodeError.truncated(needed: count * 10, available: reader.remaining)
+        }
         var readings: [TestoChannelReading] = []
         readings.reserveCapacity(count)
 

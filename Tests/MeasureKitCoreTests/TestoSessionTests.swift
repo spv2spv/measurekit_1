@@ -138,6 +138,32 @@ final class TestoSessionTests: XCTestCase {
         XCTAssertEqual(transport.sent[6][1], 0x01)
     }
 
+    func testKeepsFramesAfterAnUndecodableOne() {
+        let (transport, session) = makeSession()
+        var measurements = 0
+        var errors = 0
+        session.onMeasurement = { _, _ in measurements += 1 }
+        session.onProtocolError = { _ in errors += 1 }
+
+        // A push frame that does not carry Measurement.Values.
+        var bogus = TestoProperty.encodeName("Something.Else")
+        bogus.append(contentsOf: [0x00])
+        let bad = TestoFrame(command: TestoCommand.push.rawValue, sequence: 0x80, payload: bogus)
+
+        var payload: [UInt8] = [18, 0, 0, 0]
+        payload.append(contentsOf: Array("Measurement.Values".utf8))
+        payload.append(contentsOf: [1, 0, 0, 0])
+        payload.append(contentsOf: [0x01, 0x00, 0x00, 0x00])
+        payload.append(contentsOf: [0x00, 0x00, 0x40, 0x41])
+        payload.append(contentsOf: [0x00, 0x00])
+        let good = TestoFrame(command: TestoCommand.push.rawValue, sequence: 0x81, payload: payload)
+
+        transport.deliver(bad.encoded() + good.encoded())
+
+        XCTAssertEqual(measurements, 1)
+        XCTAssertEqual(errors, 1)
+    }
+
     func testStopDisconnectsTransport() {
         let (transport, session) = makeSession()
         session.start(identifier: UUID())

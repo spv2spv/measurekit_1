@@ -78,6 +78,29 @@ final class TestoFrameTests: XCTestCase {
         XCTAssertTrue(try parser.consume(Array(raw.dropLast(2))).isEmpty)
     }
 
+    func testRejectsFrameThatClaimsOneByteOfPayload() {
+        // A non-empty payload always carries a two-byte CRC, so length 1 is
+        // malformed and used to crash the parser with an invalid slice.
+        let header: [UInt8] = [0x10, 0x00, 0x01, 0x00, 0x00, 0x00]
+        let crc = CRC16.modbus(header)
+        var raw = header + [UInt8(crc & 0xFF), UInt8((crc >> 8) & 0xFF)]
+        raw.append(0x00)
+
+        XCTAssertThrowsError(try TestoFrameParser().consume(raw)) { error in
+            XCTAssertEqual(error as? TestoFrameError, .invalidLength)
+        }
+    }
+
+    func testRejectsFrameThatClaimsFourGigabytes() {
+        let header: [UInt8] = [0x10, 0x00, 0xFF, 0xFF, 0xFF, 0xFF]
+        let crc = CRC16.modbus(header)
+        let raw = header + [UInt8(crc & 0xFF), UInt8((crc >> 8) & 0xFF)]
+
+        XCTAssertThrowsError(try TestoFrameParser().consume(raw)) { error in
+            XCTAssertEqual(error as? TestoFrameError, .frameTooLarge)
+        }
+    }
+
     func testResetDiscardsPartialFrame() throws {
         let parser = TestoFrameParser()
         let raw = bytes("56 00 03 00 00 00 0C 69 02 3E 81")

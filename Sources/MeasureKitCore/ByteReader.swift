@@ -76,6 +76,9 @@ public struct ByteReader {
 
     /// Reads `count` raw bytes.
     public mutating func readBytes(_ count: Int) throws -> [UInt8] {
+        guard count >= 0 else {
+            throw TestoDecodeError.truncated(needed: count, available: remaining)
+        }
         try require(count)
         defer { offset += count }
         return Array(bytes[offset..<(offset + count)])

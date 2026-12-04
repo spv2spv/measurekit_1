@@ -85,6 +85,16 @@ final class TestoMeasurementTests: XCTestCase {
         XCTAssertEqual(String(decoding: encoded[4...], as: UTF8.self), "Measurement.Values")
     }
 
+    func testRejectsUnreasonableChannelCount() {
+        // The count is read straight from the wire; 0xFFFFFFFF must be rejected
+        // before any memory is reserved for the readings.
+        var payload: [UInt8] = [18, 0, 0, 0]
+        payload.append(contentsOf: Array("Measurement.Values".utf8))
+        payload.append(contentsOf: [0xFF, 0xFF, 0xFF, 0xFF])
+
+        XCTAssertThrowsError(try TestoMeasurementDecoder.decodeValues(payload: payload))
+    }
+
     func testDecodesPropertyReply() throws {
         var payload = TestoProperty.encodeName("Device.Name")
         payload.append(contentsOf: Array("testo 550s".utf8))

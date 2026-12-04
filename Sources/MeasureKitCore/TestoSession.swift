@@ -151,9 +151,19 @@ public final class TestoSession: @unchecked Sendable {
     }
 
     private func handle(_ bytes: [UInt8]) {
+        let frames: [TestoFrame]
         do {
-            for frame in try parser.consume(bytes) {
-                onRawFrame?(frame)
+            frames = try parser.consume(bytes)
+        } catch {
+            // The parser discards the corrupt frame itself; the session keeps
+            // running and waits for the next notification.
+            onProtocolError?(error)
+            return
+        }
+
+        for frame in frames {
+            onRawFrame?(frame)
+            do {
                 switch frame.command {
                 case TestoCommand.push.rawValue:
                     let measurements = try TestoMeasurementDecoder.decodeValues(payload: frame.payload)
@@ -164,9 +174,10 @@ public final class TestoSession: @unchecked Sendable {
                 default:
                     break
                 }
+            } catch {
+                // A frame we cannot decode must not swallow the rest of the chunk.
+                onProtocolError?(error)
             }
-        } catch {
-            onProtocolError?(error)
         }
     }
 
