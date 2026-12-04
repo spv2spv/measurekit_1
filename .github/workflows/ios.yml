@@ -24,6 +24,9 @@ jobs:
           swift --version
           xcodebuild -version
 
+      - name: Preflight the project configuration
+        run: python3 tools/preflight_ios.py
+
       - name: Install XcodeGen
         run: |
           brew install xcodegen
@@ -63,7 +66,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MeasureKitApp
-          path: artifacts/MeasureKitApp.app
+          # PRODUCT_NAME = MeasureKit, поэтому бандл называется MeasureKit.app.
+          path: artifacts/*.app
           if-no-files-found: error
 
   # The unsigned device build. The result is an ipa without a signature; a
@@ -81,6 +85,9 @@ jobs:
         run: |
           swift --version
           xcodebuild -version
+
+      - name: Preflight the project configuration
+        run: python3 tools/preflight_ios.py
 
       - name: Install XcodeGen
         run: |

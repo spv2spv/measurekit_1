@@ -27,8 +27,11 @@ open MeasureKit.xcodeproj
 
 Ожидаемые точки сбоя при первой сборке — их нужно пройти и починить:
 
-1. `Package.swift` объявляет `MeasureKitBLE` без `import CoreBluetooth` в `Package.swift`
-   → добавить платформу `.iOS(.v17)` (уже есть) и проверить, что таргет требует iOS.
+1. Конфигурацию перед push проверяет `python3 tools/preflight_ios.py`: он ловит
+   недопустимый `SWIFT_VERSION` (Xcode принимает только 4.0/4.2/5.0/6.0),
+   расхождение `PRODUCT_NAME` с путём артефакта в workflow, отсутствующие
+   каталоги исходников и обязательные ключи `Info.plist`. Тот же шаг включён
+   в оба джоба CI.
 2. `Info.plist` — ключи `NSBluetoothAlwaysUsageDescription` и
    `UIRequiredDeviceCapabilities` обязательны, иначе приложение не увидит приборы.
 3. `TestoBLETransport` пишет в `FFF1`; на части приборов характеристика не имеет
