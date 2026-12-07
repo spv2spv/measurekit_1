@@ -8,6 +8,9 @@ private struct ExportFiles {
 
     /// The recording as a comma separated table.
     let csvURL: URL
+
+    /// A printable PDF report, when one could be built.
+    let pdfURL: URL?
 }
 
 /// Shows the samples of a single recording and offers the export formats.
@@ -73,6 +76,12 @@ struct RecordDetailView: View {
                         Label("Share the CSV file", systemImage: "tablecells")
                     }
 
+                    if let pdfURL = exports.pdfURL {
+                        ShareLink(item: pdfURL) {
+                            Label("Share the PDF report", systemImage: "doc.richtext")
+                        }
+                    }
+
                     Text("The files are written into the temporary directory of the system and are removed by iOS when it needs the space.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -123,6 +132,7 @@ struct RecordDetailView: View {
 
         let tjfURL = directory.appendingPathComponent("\(base).tjf")
         let csvURL = directory.appendingPathComponent("\(base).csv")
+        let pdfURL = directory.appendingPathComponent("\(base).pdf")
 
         let tjfData = TJFExporter().export(recording: recording, registry: model.registry)
         guard !tjfData.isEmpty else { return nil }
@@ -139,7 +149,19 @@ struct RecordDetailView: View {
             return nil
         }
 
-        return ExportFiles(tjfURL: tjfURL, csvURL: csvURL)
+        // The PDF is a convenience: the TJF and CSV exports stay available when
+        // the report cannot be built.
+        var reportURL: URL?
+        if let pdfData = PDFReport.make(recording: recording, registry: model.registry) {
+            do {
+                try pdfData.write(to: pdfURL, options: .atomic)
+                reportURL = pdfURL
+            } catch {
+                reportURL = nil
+            }
+        }
+
+        return ExportFiles(tjfURL: tjfURL, csvURL: csvURL, pdfURL: reportURL)
     }
 
     /// The file name of the exports, built from the title of the recording.

@@ -1,3 +1,4 @@
+import Charts
 import MeasureKitBLE
 import SwiftUI
 
@@ -13,6 +14,7 @@ struct LiveMeasurementView: View {
         List {
             connectionSection
             valuesSection
+            chartSection
             recordingSection
             diagnosticsSection
         }
@@ -76,6 +78,40 @@ struct LiveMeasurementView: View {
                             )
                     }
                 }
+            }
+        }
+    }
+
+    /// History of the first channel as a line chart.
+    private var chartSection: some View {
+        Section("Chart") {
+            if let channel = model.channels.first,
+               let points = model.history[channel.channelId], points.count > 1 {
+                Chart(points) { point in
+                    LineMark(
+                        x: .value("Time", point.date),
+                        y: .value("Value", point.value)
+                    )
+                    .interpolationMethod(.monotone)
+                }
+                .chartYAxis { AxisMarks(position: .leading) }
+                .frame(height: 180)
+                .padding(.vertical, 4)
+
+                LabeledContent("Channel", value: "\(channel.name) [\(channel.unit)]")
+
+                let values = points.map(\.value)
+                if let minimum = values.min(), let maximum = values.max() {
+                    let average = values.reduce(0, +) / Float(values.count)
+                    LabeledContent(
+                        "Range",
+                        value: String(format: "%.1f … %.1f, avg %.1f",
+                                     Double(minimum), Double(maximum), Double(average))
+                    )
+                }
+            } else {
+                Text("The chart appears after a few measurements.")
+                    .foregroundStyle(.secondary)
             }
         }
     }

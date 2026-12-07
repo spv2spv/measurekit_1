@@ -41,6 +41,13 @@ struct FrameDiagnostic: Identifiable, Equatable {
     }
 }
 
+/// A value of one channel over time, kept for the chart.
+struct ChannelPoint: Identifiable, Equatable {
+    let id = UUID()
+    let date: Date
+    let value: Float
+}
+
 /// Central owner of the application state.
 ///
 /// The model owns the Bluetooth central, the protocol session, the channel
@@ -90,6 +97,12 @@ final class AppModel: ObservableObject {
     /// Last frame that could not be decoded, shown on the diagnostics screen
     /// instead of raising an alert for every push.
     @Published private(set) var lastProtocolError: String?
+
+    /// Recent values of every channel, for the live chart.
+    @Published private(set) var history: [UInt32: [ChannelPoint]] = [:]
+
+    /// Number of points kept per channel.
+    private let historyLimit = 600
 
     /// The last error that is shown as an alert.
     @Published var errorMessage: String?
@@ -258,6 +271,7 @@ final class AppModel: ObservableObject {
             deviceIdentifier: device.id.uuidString
         )
         channelReadings = [:]
+        history = [:]
         recentFrames = []
         lastMeasurementAt = nil
         connectionState = .connecting
@@ -272,6 +286,7 @@ final class AppModel: ObservableObject {
         connectedDevice = nil
         instrument = nil
         channelReadings = [:]
+        history = [:]
         connectionState = .disconnected
         stopRecording()
     }
@@ -424,6 +439,14 @@ final class AppModel: ObservableObject {
         lastMeasurementAt = date
         for reading in measurement.readings {
             channelReadings[reading.channelId] = reading
+
+            guard reading.hasValue else { continue }
+            var points = history[reading.channelId, default: []]
+            points.append(ChannelPoint(date: date, value: reading.value))
+            if points.count > historyLimit {
+                points.removeFirst(points.count - historyLimit)
+            }
+            history[reading.channelId] = points
         }
 
         // Channels without a measurement are written as well: the export marks
