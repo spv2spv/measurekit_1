@@ -1,3 +1,4 @@
+import MeasureKitCore
 import SwiftUI
 
 /// Editor of the measurement settings of the connected instrument.

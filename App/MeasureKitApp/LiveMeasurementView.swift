@@ -1,17 +1,23 @@
 import Charts
 import MeasureKitBLE
+import MeasureKitProbes
 import SwiftUI
 
-/// Shows the live values of the connected instrument and the frames that are
-/// exchanged with it.
+/// Shows the live values of the active probe and the frames that are exchanged
+/// with it.
 struct LiveMeasurementView: View {
     @EnvironmentObject private var model: AppModel
 
-    /// The instrument the screen belongs to.
+    /// The probe the screen belongs to.
     let device: TestoBLEDevice
 
     /// Whether the measurement settings sheet is open.
     @State private var isConfiguring = false
+
+    /// The probe of this screen, while it is still connected.
+    private var probe: ProbeConnection? {
+        model.probe(withId: device.id)
+    }
 
     var body: some View {
         List {
@@ -22,7 +28,7 @@ struct LiveMeasurementView: View {
             diagnosticsSection
         }
         .listStyle(.insetGrouped)
-        .navigationTitle(device.name)
+        .navigationTitle(probe?.device.name ?? device.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -39,6 +45,9 @@ struct LiveMeasurementView: View {
         }
         .onAppear {
             model.refreshBluetoothAuthorization()
+            // The live screen always belongs to the active probe; the other
+            // probes keep measuring in the background.
+            model.activate(device.id)
         }
     }
 
@@ -46,11 +55,11 @@ struct LiveMeasurementView: View {
 
     private var connectionSection: some View {
         Section("Connection") {
-            LabeledContent("State", value: model.connectionStateDescription)
+            LabeledContent("State", value: probe?.stateDescription ?? model.connectionStateDescription)
 
             LabeledContent("Instrument", value: device.name)
 
-            if let instrument = model.instrument {
+            if let instrument = probe?.instrument ?? model.instrument {
                 LabeledContent("Model", value: instrument.modelIdentifier)
 
                 if let serialNumber = instrument.serialNumber {
@@ -187,7 +196,7 @@ struct LiveMeasurementView: View {
             }
 
             Button(role: .destructive) {
-                model.disconnect()
+                model.disconnect(device.id)
             } label: {
                 Label("Disconnect", systemImage: "xmark.circle")
             }

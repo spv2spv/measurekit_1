@@ -1,7 +1,9 @@
+import MeasureKitBLE
+import MeasureKitProbes
 import SwiftUI
 
-/// Main menu of the application: the instrument, the measurement programs, the
-/// saved data and the application settings.
+/// Main menu of the application: the connected probes, the measurement
+/// programs, the saved data and the application settings.
 struct HomeView: View {
     @EnvironmentObject private var model: AppModel
     @Binding var selection: AppTab
@@ -21,27 +23,8 @@ struct HomeView: View {
     // MARK: - Sections
 
     private var statusSection: some View {
-        Section("Instrument") {
-            if let device = model.connectedDevice {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(device.name)
-                        .font(.headline)
-                    Text(model.connectionStateDescription)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    if let serial = model.instrument?.serialNumber {
-                        Text("S/N \(serial)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Button {
-                    selection = .devices
-                } label: {
-                    Label("Open the live screen", systemImage: "waveform.path.ecg")
-                }
-            } else {
+        Section {
+            if model.connectedProbes.isEmpty {
                 Text("No instrument is connected.")
                     .foregroundStyle(.secondary)
 
@@ -50,12 +33,48 @@ struct HomeView: View {
                 } label: {
                     Label("Find instruments", systemImage: "dot.radiowaves.left.and.right")
                 }
+            } else {
+                ForEach(model.connectedProbes) { probe in
+                    NavigationLink {
+                        LiveMeasurementView(device: probe.device)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Text(probe.device.name)
+                                    .font(.headline)
+
+                                if probe.id == model.activeProbeID {
+                                    Text("Active")
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.accentColor.opacity(0.15), in: Capsule())
+                                }
+                            }
+
+                            Text(modelText(for: probe))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+
+                            if let serial = probe.instrument?.serialNumber {
+                                Text("S/N \(serial)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
             }
 
             if model.isRecording {
                 Label("Recording in progress", systemImage: "record.circle")
                     .foregroundStyle(.red)
             }
+        } header: {
+            Text("Connected probes")
+        } footer: {
+            Text("Every connected probe keeps measuring. The screens show the active "
+                 + "probe; tap another one to switch.")
         }
     }
 
@@ -101,6 +120,14 @@ struct HomeView: View {
                 Label("Help and information", systemImage: "questionmark.circle")
             }
         }
+    }
+
+    // MARK: - Helpers
+
+    /// Model and connection state of a probe, as one line.
+    private func modelText(for probe: ProbeConnection) -> String {
+        let model = probe.instrument?.modelIdentifier
+        return [model, probe.stateDescription].compactMap { $0 }.joined(separator: " · ")
     }
 }
 

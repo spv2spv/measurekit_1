@@ -19,6 +19,9 @@ public final class TestoBLECentral: NSObject {
     public var onTransportDisconnected: ((TestoBLETransport) -> Void)?
     /// Called for errors that are not bound to a single instrument.
     public var onError: ((String) -> Void)?
+    /// Called when the link to one instrument could not be opened, with the
+    /// identifier of that peripheral. The error text is not tied to a probe.
+    public var onConnectionFailed: ((UUID, String) -> Void)?
     /// Called whenever a scan actually starts or stops.
     public var onScanStateChange: ((Bool) -> Void)?
 
@@ -79,7 +82,9 @@ public final class TestoBLECentral: NSObject {
     /// Connects to an instrument that was found while scanning.
     public func connect(to device: TestoBLEDevice) {
         guard let peripheral = peripherals[device.id] else {
-            onError?("The instrument is no longer known")
+            let reason = "The instrument is no longer known"
+            onError?(reason)
+            onConnectionFailed?(device.id, reason)
             return
         }
         TestoLog.ble.notice("connecting to \(device.name, privacy: .public)")
@@ -122,8 +127,10 @@ public final class TestoBLECentral: NSObject {
             guard let self, let peripheral else { return }
             guard self.transports[identifier] == nil else { return }
             self.connectionTimeouts[identifier] = nil
+            let reason = "The connection to the instrument timed out"
             TestoLog.ble.error("connection timed out")
-            self.onError?("The connection to the instrument timed out")
+            self.onError?(reason)
+            self.onConnectionFailed?(identifier, reason)
             self.central.cancelPeripheralConnection(peripheral)
         }
         connectionTimeouts[identifier] = work
@@ -241,6 +248,7 @@ extension TestoBLECentral: CBCentralManagerDelegate {
         transports[peripheral.identifier]?.notifyState(.failed(reason))
         transports[peripheral.identifier] = nil
         onError?(reason)
+        onConnectionFailed?(peripheral.identifier, reason)
     }
 
     public func centralManager(

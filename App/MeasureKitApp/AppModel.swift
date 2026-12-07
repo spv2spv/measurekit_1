@@ -3,6 +3,7 @@ import CoreBluetooth
 import Foundation
 import MeasureKitBLE
 import MeasureKitCore
+import MeasureKitProbes
 
 /// One frame of the instrument protocol, kept for the diagnostics screen.
 struct FrameDiagnostic: Identifiable, Equatable {
@@ -41,18 +42,13 @@ struct FrameDiagnostic: Identifiable, Equatable {
     }
 }
 
-/// A value of one channel over time, kept for the chart.
-struct ChannelPoint: Identifiable, Equatable {
-    let id = UUID()
-    let date: Date
-    let value: Float
-}
-
 /// Central owner of the application state.
 ///
-/// The model owns the Bluetooth central, the protocol session, the channel
-/// registry and the store of the recorded measurements. Every change of the
-/// user interface state is published, so the SwiftUI views only read from it.
+/// The model owns the Bluetooth central, the multi-probe manager, the channel
+/// registry and the store of the recorded measurements. Several probes can be
+/// connected at the same time; `ProbeManager` keeps one `ProbeConnection` per
+/// probe and the published properties below are the mirror of the active one,
+/// so the screens that were written for a single instrument keep working.
 final class AppModel: ObservableObject {
 
     // MARK: - Published state
@@ -63,16 +59,22 @@ final class AppModel: ObservableObject {
     /// Whether a scan is currently running.
     @Published private(set) var isScanning = false
 
-    /// State of the connection to the instrument.
+    /// State of the connection to the active probe.
     @Published private(set) var connectionState: TestoConnectionState = .idle
 
-    /// The instrument the app is currently working with.
+    /// The active probe.
     @Published private(set) var connectedDevice: TestoBLEDevice?
 
-    /// Identity of the connected instrument.
+    /// Every connected probe, in connection order.
+    @Published private(set) var connectedProbes: [ProbeConnection] = []
+
+    /// The probe the screens show.
+    @Published private(set) var activeProbeID: UUID?
+
+    /// Identity of the active probe.
     @Published private(set) var instrument: TestoInstrumentIdentity?
 
-    /// The most recent reading of every channel that has been reported.
+    /// The most recent reading of every channel of the active probe.
     @Published private(set) var channelReadings: [UInt32: TestoChannelReading] = [:]
 
     /// The most recent frames, newest first.
@@ -87,31 +89,22 @@ final class AppModel: ObservableObject {
     /// Whether a recording is currently being written.
     @Published private(set) var isRecording = false
 
-    /// The last property reply of the instrument, shown for diagnostics.
+    /// The last property reply of an instrument, shown for diagnostics.
     @Published private(set) var lastPropertyReply: String?
 
-    /// Moment the last measurement frame arrived; the live screen uses it to
-    /// show that the values have gone stale.
+    /// Moment the last measurement frame of the active probe arrived; the live
+    /// screen uses it to show that the values have gone stale.
     @Published private(set) var lastMeasurementAt: Date?
 
-    /// Last frame that could not be decoded, shown on the diagnostics screen
-    /// instead of raising an alert for every push.
+    /// Last frame of the active probe that could not be decoded, shown on the
+    /// diagnostics screen instead of raising an alert for every push.
     @Published private(set) var lastProtocolError: String?
 
-    /// Recent values of every channel, for the live chart.
+    /// Recent values of every channel of the active probe, for the live chart.
     @Published private(set) var history: [UInt32: [ChannelPoint]] = [:]
 
-    /// Number of points kept per channel.
-    private let historyLimit = 600
-
-    /// Measurement settings of the connected instrument.
+    /// Measurement settings of the active probe.
     @Published private(set) var configuration: MeasurementConfiguration = .default
-
-    /// Instrument model the settings belong to.
-    private var configurationModel: String?
-
-    /// Smoothed values of the damping filter.
-    private var smoothedValues: [UInt32: Float] = [:]
 
     /// The last error that is shown as an alert.
     @Published var errorMessage: String?
@@ -125,8 +118,13 @@ final class AppModel: ObservableObject {
     let store: RecordingStore
 
     private let central: TestoBLECentral
-    private var session: TestoSession?
-    private var transport: TestoBLETransport?
+    private let probes: ProbeManager
+
+    /// The probe whose measurements the running recording collects.
+    private var recordingProbeID: UUID?
+
+    /// The probe whose data the published mirrors currently hold.
+    private var mirroredProbeID: UUID?
 
     /// Number of frames kept for the diagnostics screen.
     private let frameHistoryLimit = 25
@@ -140,6 +138,7 @@ final class AppModel: ObservableObject {
         self.store = store
 
         central = TestoBLECentral(queue: .main)
+        probes = ProbeManager()
 
         wireUp()
         store.load()
@@ -163,7 +162,7 @@ final class AppModel: ObservableObject {
 
     /// A readable description of the connection state.
     var connectionStateDescription: String {
-        AppModel.describe(connectionState)
+        connectionState.userDescription
     }
 
     /// The channels that are shown on the live screen.
@@ -189,8 +188,13 @@ final class AppModel: ObservableObject {
     /// The discovered list is cleared on every scan, so the live screen must
     /// not depend on it alone.
     func device(withId id: UUID) -> TestoBLEDevice? {
-        if let connectedDevice, connectedDevice.id == id { return connectedDevice }
+        if let probe = probes.probe(id: id) { return probe.device }
         return discoveredDevices.first { $0.id == id }
+    }
+
+    /// The probe with the given identifier, when it is connected.
+    func probe(withId id: UUID) -> ProbeConnection? {
+        probes.probe(id: id)
     }
 
     /// Channels that are shown on the live screen.
@@ -240,43 +244,52 @@ final class AppModel: ObservableObject {
     // MARK: - Measurement configuration
 
     func setTemperatureUnit(_ unit: TemperatureUnit) {
-        configuration.temperatureUnit = unit
-        persistConfiguration()
+        guard let probe = probes.activeProbe else { return }
+        probe.configuration.temperatureUnit = unit
+        configuration = probe.configuration
+        persistConfiguration(of: probe)
     }
 
     func setPressureUnit(_ unit: PressureUnit) {
-        configuration.pressureUnit = unit
-        persistConfiguration()
+        guard let probe = probes.activeProbe else { return }
+        probe.configuration.pressureUnit = unit
+        configuration = probe.configuration
+        persistConfiguration(of: probe)
     }
 
     func setDamping(_ value: Double) {
-        configuration.damping = min(max(value, 0), 0.9)
-        smoothedValues.removeAll()
-        persistConfiguration()
+        guard let probe = probes.activeProbe else { return }
+        probe.configuration.damping = min(max(value, 0), 0.9)
+        probe.smoothed.removeAll()
+        configuration = probe.configuration
+        persistConfiguration(of: probe)
     }
 
     func setChannel(_ channelId: UInt32, hidden: Bool) {
+        guard let probe = probes.activeProbe else { return }
         if hidden {
-            configuration.hiddenChannels.insert(channelId)
+            probe.configuration.hiddenChannels.insert(channelId)
         } else {
-            configuration.hiddenChannels.remove(channelId)
+            probe.configuration.hiddenChannels.remove(channelId)
         }
-        persistConfiguration()
+        configuration = probe.configuration
+        persistConfiguration(of: probe)
     }
 
-    private func persistConfiguration() {
-        guard let configurationModel else { return }
-        MeasurementConfigurationStore.save(configuration, model: configurationModel)
+    private func persistConfiguration(of probe: ProbeConnection) {
+        guard let model = probe.instrument?.modelIdentifier else { return }
+        MeasurementConfigurationStore.save(probe.configuration, model: model)
     }
 
     /// Exponential smoothing used when damping is on. The stored recording
     /// keeps the raw values, only the display is smoothed.
     private func smoothed(_ value: Float, channelId: UInt32) -> Float {
-        let damping = configuration.damping
+        guard let probe = probes.activeProbe else { return value }
+        let damping = probe.configuration.damping
         guard damping > 0 else { return value }
-        let previous = smoothedValues[channelId] ?? value
+        let previous = probe.smoothed[channelId] ?? value
         let next = previous + (value - previous) * Float(1 - damping)
-        smoothedValues[channelId] = next
+        probe.smoothed[channelId] = next
         return next
     }
 
@@ -331,7 +344,7 @@ final class AppModel: ObservableObject {
         discoveredDevices.removeAll()
         central.startScan()
         isScanning = central.isScanningNow
-        if isScanning {
+        if isScanning, probes.activeProbe == nil {
             connectionState = .discovering
         }
     }
@@ -340,7 +353,7 @@ final class AppModel: ObservableObject {
     func stopScan() {
         central.stopScan()
         isScanning = false
-        if connectionState == .discovering {
+        if probes.activeProbe == nil, connectionState == .discovering {
             connectionState = .idle
         }
     }
@@ -348,61 +361,42 @@ final class AppModel: ObservableObject {
     // MARK: - Connection
 
     /// Connects to an instrument that was found while scanning.
+    ///
+    /// A probe that is already connected stays connected; the application keeps
+    /// one link per probe. The new probe becomes the active one.
     func connect(to device: TestoBLEDevice) {
-        guard connectionState != .ready, connectionState != .connecting else { return }
-
-        // Replacing a connected instrument is a single operation: the old link
-        // is closed before the new one is opened.
-        if let connectedDevice, connectedDevice.id != device.id {
-            disconnect()
-        }
-
         stopScan()
-        connectedDevice = device
-
-        // Smart probes advertise as "T915i SN:83237649", so the model and the
-        // serial number are known before the first measurement.
-        let probe = ProbeCatalog.model(forAdvertisement: device.name)
-        instrument = TestoInstrumentIdentity(
-            displayName: probe?.displayName ?? device.name,
-            modelIdentifier: probe?.id ?? device.name,
-            serialNumber: ProbeCatalog.serialNumber(fromAdvertisement: device.name),
-            firmwareVersion: nil,
-            deviceIdentifier: device.id.uuidString
-        )
-        channelReadings = [:]
-        history = [:]
-        recentFrames = []
-        lastMeasurementAt = nil
-        smoothedValues = [:]
-
-        let model = instrument?.modelIdentifier ?? device.name
-        configurationModel = model
-        configuration = MeasurementConfigurationStore.load(model: model)
-
-        connectionState = .connecting
-        central.connect(to: device)
+        probes.connect(to: device)
     }
 
-    /// Closes the connection to the instrument.
+    /// Makes the probe the one the screens show.
+    ///
+    /// A running recording is tied to the probe it was started on and keeps
+    /// collecting that probe's frames; switching the screen therefore does not
+    /// end it.
+    func activate(_ probeID: UUID) {
+        probes.activate(probeID)
+    }
+
+    /// Closes the connection to one probe and leaves the others untouched.
+    func disconnect(_ probeID: UUID) {
+        if recordingProbeID == probeID {
+            stopRecording()
+        }
+        probes.disconnect(probeID)
+    }
+
+    /// Closes the connection to the active probe.
     func disconnect() {
-        session?.stop()
-        session = nil
-        transport = nil
-        connectedDevice = nil
-        instrument = nil
-        channelReadings = [:]
-        history = [:]
-        smoothedValues = [:]
-        connectionState = .disconnected
-        stopRecording()
+        guard let activeProbeID = probes.activeProbeID else { return }
+        disconnect(activeProbeID)
     }
 
     // MARK: - Recording
 
-    /// Starts a new recording of the connected instrument.
+    /// Starts a new recording of the active probe.
     func startRecording(title: String? = nil) {
-        guard let instrument else {
+        guard let probe = probes.activeProbe, let instrument = probe.instrument else {
             errorMessage = "No instrument is connected."
             return
         }
@@ -416,6 +410,7 @@ final class AppModel: ObservableObject {
         }
 
         store.startRecording(title: name, instrument: instrument)
+        recordingProbeID = probe.id
         isRecording = true
     }
 
@@ -423,10 +418,12 @@ final class AppModel: ObservableObject {
     func stopRecording() {
         guard store.activeRecording != nil else {
             isRecording = false
+            recordingProbeID = nil
             return
         }
         store.stopRecording()
         isRecording = false
+        recordingProbeID = nil
     }
 
     /// Removes a recording from the store.
@@ -462,6 +459,41 @@ final class AppModel: ObservableObject {
     // MARK: - Wiring
 
     private func wireUp() {
+        probes.configurationProvider = { device in
+            let model = ProbeCatalog.model(forAdvertisement: device.name)?.id ?? device.name
+            return MeasurementConfigurationStore.load(model: model)
+        }
+
+        probes.onConnectRequest = { [weak self] device in
+            self?.central.connect(to: device)
+        }
+
+        probes.onDisconnectRequest = { [weak self] device in
+            self?.central.disconnect(from: device)
+        }
+
+        probes.onChange = { [weak self] in
+            self?.syncMirrors()
+        }
+
+        probes.onMeasurement = { [weak self] probe, measurement, date in
+            self?.storeMeasurement(measurement, from: probe, at: date)
+        }
+
+        probes.onPropertyReply = { [weak self] probe, reply in
+            guard let self, probe.id == self.probes.activeProbeID else { return }
+            self.handle(propertyReply: reply, from: probe)
+        }
+
+        probes.onRawFrame = { [weak self] probe, frame in
+            guard let self, probe.id == self.probes.activeProbeID else { return }
+            self.handle(rawFrame: frame)
+        }
+
+        probes.onError = { [weak self] message in
+            self?.errorMessage = message
+        }
+
         central.onDeviceDiscovered = { [weak self] device in
             guard let self else { return }
             if let index = self.discoveredDevices.firstIndex(where: { $0.id == device.id }) {
@@ -472,16 +504,17 @@ final class AppModel: ObservableObject {
         }
 
         central.onTransportReady = { [weak self] transport in
-            self?.attachSession(to: transport)
+            self?.probes.transportReady(transport)
         }
 
         central.onTransportDisconnected = { [weak self] transport in
-            self?.handleTransportDisconnected(transport)
+            self?.probes.transportDisconnected(transport)
         }
 
         central.onScanStateChange = { [weak self] scanning in
             guard let self else { return }
             self.isScanning = scanning
+            guard self.probes.activeProbe == nil else { return }
             if scanning {
                 self.connectionState = .discovering
             } else if self.connectionState == .discovering {
@@ -490,14 +523,15 @@ final class AppModel: ObservableObject {
         }
 
         central.onError = { [weak self] message in
-            guard let self else { return }
-            self.errorMessage = message
+            self?.errorMessage = message
+        }
 
-            // A failure while the link is being opened belongs to the
-            // connection attempt and is shown in the live screen as well.
-            if self.connectionState == .connecting {
-                self.connectionState = .failed(message)
-            }
+        // A failed connection attempt belongs to one probe; the other probes
+        // must not be touched by it.
+        central.onConnectionFailed = { [weak self] probeID, reason in
+            guard let self else { return }
+            self.errorMessage = reason
+            self.probes.fail(probeID, reason: reason)
         }
 
         store.onChange = { [weak self] in
@@ -507,93 +541,72 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Creates the protocol session on top of a connected transport.
+    /// Copies the state of the active probe into the published properties.
     ///
-    /// The central hands the transport over before the GATT setup is finished,
-    /// so the session is subscribed to the transport before the transport
-    /// announces that the link is ready.
-    private func attachSession(to transport: TestoBLETransport) {
-        self.transport = transport
+    /// Keeping the mirror means the live screen, the settings and the recording
+    /// keep working with one active probe while the others keep measuring.
+    private func syncMirrors() {
+        let newActiveProbeID = probes.activeProbeID
 
-        let session = TestoSession(transport: transport)
-        self.session = session
-
-        session.onMeasurement = { [weak self] measurement, date in
-            self?.handle(measurement: measurement, at: date)
+        if newActiveProbeID != mirroredProbeID {
+            // The diagnostics belong to one probe; frames and replies of the
+            // previous one must not leak into the new screen.
+            recentFrames = []
+            lastPropertyReply = nil
+            mirroredProbeID = newActiveProbeID
         }
 
-        session.onPropertyReply = { [weak self] reply in
-            self?.handle(propertyReply: reply)
-        }
+        connectedProbes = probes.connectedProbes
+        activeProbeID = newActiveProbeID
 
-        session.onStateChange = { [weak self] state in
-            self?.handle(state: state)
-        }
-
-        session.onProtocolError = { [weak self] error in
-            self?.lastProtocolError = error.localizedDescription
-        }
-
-        session.onRawFrame = { [weak self] frame in
-            self?.handle(rawFrame: frame)
-        }
-
-        session.start(identifier: transport.identifier)
-    }
-
-    private func handle(measurement: TestoMeasurementSet, at date: Date) {
-        TestoLog.app.debug("measurement with \(measurement.readings.count) channels")
-        lastMeasurementAt = date
-        lastProtocolError = nil
-        for reading in measurement.readings {
-            channelReadings[reading.channelId] = reading
-
-            guard reading.hasValue else { continue }
-            var points = history[reading.channelId, default: []]
-            points.append(ChannelPoint(date: date, value: reading.value))
-            if points.count > historyLimit {
-                points.removeFirst(points.count - historyLimit)
+        if let probe = probes.activeProbe {
+            connectionState = probe.state
+            connectedDevice = probe.device
+            instrument = probe.instrument
+            channelReadings = probe.readings
+            history = probe.history
+            lastMeasurementAt = probe.lastMeasurementAt
+            lastProtocolError = probe.lastProtocolError
+            configuration = probe.configuration
+        } else {
+            connectedDevice = nil
+            instrument = nil
+            channelReadings = [:]
+            history = [:]
+            lastMeasurementAt = nil
+            lastProtocolError = nil
+            configuration = .default
+            if connectionState != .discovering {
+                connectionState = .idle
             }
-            history[reading.channelId] = points
         }
 
-        // Channels without a measurement are written as well: the export marks
-        // them as "empty" instead of dropping them silently.
-        if store.activeRecording != nil {
-            store.append(measurement.readings, timestamp: date)
+        // A recording is tied to the probe that started it; when that probe is
+        // gone, the recording is finished instead of silently mixing probes.
+        if let probeID = recordingProbeID, probes.probe(id: probeID) == nil {
+            stopRecording()
         }
     }
 
-    /// Reads the identity properties once the session is up. Without this the
-    /// serial number and the firmware version stay empty in the TJF export.
-    private func requestInstrumentIdentity() {
-        guard let session else { return }
-        session.readProperty("DeviceInfo")
-        session.readProperty("FirmwareVersion")
-        session.readProperty("Serial")
+    private func storeMeasurement(
+        _ measurement: TestoMeasurementSet,
+        from probe: ProbeConnection,
+        at date: Date
+    ) {
+        TestoLog.app.debug(
+            "measurement from \(probe.device.name, privacy: .public): \(measurement.readings.count) channels"
+        )
+
+        guard store.activeRecording != nil, recordingProbeID == probe.id else { return }
+        store.append(measurement.readings, timestamp: date)
     }
 
-    private func handle(propertyReply: TestoPropertyReply) {
+    private func handle(propertyReply: TestoPropertyReply, from probe: ProbeConnection) {
         TestoLog.app.notice(
             "reply \(propertyReply.property, privacy: .public) = \(Formatting.hex(propertyReply.rawValue), privacy: .public)"
         )
-        lastPropertyReply = "\(propertyReply.property) → \(Formatting.hex(propertyReply.rawValue))"
-
-        // String valued properties are `u32 length + bytes`, the same shape the
-        // request uses.
-        var reader = ByteReader(propertyReply.rawValue)
-        guard let value = try? reader.readString(), !value.isEmpty else { return }
-        guard var identity = instrument else { return }
-
-        switch propertyReply.property {
-        case "FirmwareVersion", "BleFirmwareVersion":
-            identity.firmwareVersion = value
-        case "Serial":
-            identity.serialNumber = value
-        default:
-            return
-        }
-        instrument = identity
+        lastPropertyReply = "\(probe.device.name) · \(propertyReply.property) → "
+            + Formatting.hex(propertyReply.rawValue)
     }
 
     private func handle(rawFrame frame: TestoFrame) {
@@ -608,35 +621,6 @@ final class AppModel: ObservableObject {
         if recentFrames.count > frameHistoryLimit {
             recentFrames.removeLast(recentFrames.count - frameHistoryLimit)
         }
-    }
-
-    private func handle(state: TestoConnectionState) {
-        connectionState = state
-
-        switch state {
-        case .ready:
-            requestInstrumentIdentity()
-        case .failed(let reason):
-            errorMessage = reason
-        case .disconnected:
-            channelReadings = [:]
-            stopRecording()
-        default:
-            break
-        }
-    }
-
-    private func handleTransportDisconnected(_ transport: TestoBLETransport) {
-        guard self.transport === transport || self.transport == nil else { return }
-
-        self.transport = nil
-        session = nil
-        connectedDevice = nil
-        instrument = nil
-        channelReadings = [:]
-        smoothedValues = [:]
-        connectionState = .disconnected
-        stopRecording()
     }
 
     // MARK: - Static helpers
@@ -674,23 +658,5 @@ final class AppModel: ObservableObject {
         }
 
         return directory.appendingPathComponent("recordings.json")
-    }
-
-    /// A readable description of a connection state.
-    private static func describe(_ state: TestoConnectionState) -> String {
-        switch state {
-        case .idle:
-            return "Not connected"
-        case .discovering:
-            return "Searching for instruments"
-        case .connecting:
-            return "Connecting"
-        case .ready:
-            return "Connected"
-        case .disconnected:
-            return "Disconnected"
-        case .failed(let reason):
-            return "Connection failed: \(reason)"
-        }
     }
 }

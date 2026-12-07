@@ -1,13 +1,14 @@
 import MeasureKitBLE
+import MeasureKitProbes
 import SwiftUI
 import UIKit
 
-/// Lists the instruments that were found and connects to them.
+/// Lists the connected probes, the instruments that were found and connects to
+/// them.
 struct DevicesView: View {
     @EnvironmentObject private var model: AppModel
 
-    /// The instruments that are currently connected are opened in the live
-    /// screen.
+    /// The probe that is opened in the live screen.
     @State private var path: [UUID] = []
 
     var body: some View {
@@ -17,10 +18,14 @@ struct DevicesView: View {
                     permissionSection
                 }
 
-                if model.discoveredDevices.isEmpty {
-                    emptySection
-                } else {
+                if !model.connectedProbes.isEmpty {
+                    connectedSection
+                }
+
+                if !newDevices.isEmpty {
                     deviceSection
+                } else if model.connectedProbes.isEmpty {
+                    emptySection
                 }
             }
             .listStyle(.insetGrouped)
@@ -94,9 +99,52 @@ struct DevicesView: View {
         }
     }
 
+    /// Probes that are already connected stay reachable even when they stop
+    /// advertising, so they have their own section.
+    private var connectedSection: some View {
+        Section {
+            ForEach(model.connectedProbes) { probe in
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(probe.device.name)
+                            .font(.headline)
+
+                        Text(probe.stateDescription)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer()
+
+                    Button {
+                        path.append(probe.id)
+                    } label: {
+                        Text("Open")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                        model.disconnect(probe.id)
+                    } label: {
+                        Text("Disconnect")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(.red)
+                }
+            }
+        } header: {
+            Text("Connected probes")
+        } footer: {
+            Text("Every probe keeps its own link, channels and history. Disconnecting "
+                 + "one probe leaves the others running.")
+        }
+    }
+
     private var deviceSection: some View {
         Section {
-            ForEach(model.discoveredDevices) { device in
+            ForEach(newDevices) { device in
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(device.name)
@@ -110,6 +158,8 @@ struct DevicesView: View {
                     Spacer()
 
                     Button {
+                        // Connecting a new probe leaves the connected ones
+                        // untouched.
                         model.connect(to: device)
                         path.append(device.id)
                     } label: {
@@ -117,7 +167,6 @@ struct DevicesView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                    .disabled(model.connectionState == .ready || model.connectionState == .connecting)
                 }
             }
         } header: {
@@ -128,6 +177,11 @@ struct DevicesView: View {
     }
 
     // MARK: - Helpers
+
+    /// Found instruments that are not connected yet.
+    private var newDevices: [TestoBLEDevice] {
+        model.discoveredDevices.filter { model.probe(withId: $0.id) == nil }
+    }
 
     private func openSystemSettings() {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
