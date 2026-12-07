@@ -87,6 +87,10 @@ final class AppModel: ObservableObject {
     /// show that the values have gone stale.
     @Published private(set) var lastMeasurementAt: Date?
 
+    /// Last frame that could not be decoded, shown on the diagnostics screen
+    /// instead of raising an alert for every push.
+    @Published private(set) var lastProtocolError: String?
+
     /// The last error that is shown as an alert.
     @Published var errorMessage: String?
 
@@ -397,7 +401,7 @@ final class AppModel: ObservableObject {
         }
 
         session.onProtocolError = { [weak self] error in
-            self?.errorMessage = "Protocol error: \(error.localizedDescription)"
+            self?.lastProtocolError = error.localizedDescription
         }
 
         session.onRawFrame = { [weak self] frame in

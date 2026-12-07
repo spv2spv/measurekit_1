@@ -170,6 +170,12 @@ public final class TestoSession {
             do {
                 switch frame.command {
                 case TestoCommand.notification.rawValue:
+                    // A notification may carry any property; only the one with
+                    // the readings is decoded and the others are expected.
+                    var probe = ByteReader(frame.payload)
+                    guard let name = try? probe.readString(),
+                          name == TestoMeasurementDecoder.valuesProperty
+                    else { break }
                     let measurements = try TestoMeasurementDecoder.decodeValues(payload: frame.payload)
                     onMeasurement?(measurements, Date())
                 case TestoCommand.success.rawValue:

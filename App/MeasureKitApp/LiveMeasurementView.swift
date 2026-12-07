@@ -111,6 +111,12 @@ struct LiveMeasurementView: View {
                     .font(.footnote)
             }
 
+            if let error = model.lastProtocolError {
+                LabeledContent("Last protocol problem", value: error)
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
+
             if model.recentFrames.isEmpty {
                 Text("No frame has been received yet.")
                     .foregroundStyle(.secondary)

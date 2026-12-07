@@ -138,15 +138,16 @@ final class TestoSessionTests: XCTestCase {
         XCTAssertEqual(transport.sent[6][1], 0x06)
     }
 
-    func testKeepsFramesAfterAnUndecodableOne() {
+    func testIgnoresNotificationsThatAreNotMeasurements() {
         let (transport, session) = makeSession()
         var measurements = 0
         var errors = 0
         session.onMeasurement = { _, _ in measurements += 1 }
         session.onProtocolError = { _ in errors += 1 }
 
-        // A push frame that does not carry Measurement.Values.
-        var bogus = TestoProperty.encodeName("Something.Else")
+        // Instruments push Errorstate, DataSync and battery frames too; they
+        // are expected traffic, not protocol errors.
+        var bogus = TestoProperty.encodeName("Errorstate")
         bogus.append(contentsOf: [0x00])
         let bad = TestoFrame(command: TestoCommand.notification.rawValue, sequence: 0x80, payload: bogus)
 
@@ -161,7 +162,7 @@ final class TestoSessionTests: XCTestCase {
         transport.deliver(bad.encoded() + good.encoded())
 
         XCTAssertEqual(measurements, 1)
-        XCTAssertEqual(errors, 1)
+        XCTAssertEqual(errors, 0)
     }
 
     func testStopDisconnectsTransport() {
