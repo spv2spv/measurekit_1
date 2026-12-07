@@ -297,6 +297,15 @@ final class AppModel: ObservableObject {
             return known
         }
         if let label = channelReadings[channelId]?.label {
+            if let model = modelIdentifier,
+               let spec = ProbeCatalog.model(id: model)?.channel(for: label) {
+                return TestoChannelDescriptor(
+                    channelId: channelId,
+                    name: spec.name,
+                    unit: spec.unit,
+                    quantity: spec.quantity
+                )
+            }
             return TestoChannelDescriptor(
                 channelId: channelId,
                 name: label,
@@ -350,10 +359,14 @@ final class AppModel: ObservableObject {
 
         stopScan()
         connectedDevice = device
+
+        // Smart probes advertise as "T915i SN:83237649", so the model and the
+        // serial number are known before the first measurement.
+        let probe = ProbeCatalog.model(forAdvertisement: device.name)
         instrument = TestoInstrumentIdentity(
-            displayName: device.name,
-            modelIdentifier: device.name,
-            serialNumber: nil,
+            displayName: probe?.displayName ?? device.name,
+            modelIdentifier: probe?.id ?? device.name,
+            serialNumber: ProbeCatalog.serialNumber(fromAdvertisement: device.name),
             firmwareVersion: nil,
             deviceIdentifier: device.id.uuidString
         )
