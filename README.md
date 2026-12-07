@@ -35,7 +35,7 @@
 
 ```
 measurekit/
-├── Package.swift                    Swift Package: MeasureKitCore, MeasureKitBLE, тесты
+├── Package.swift                    Swift Package: MeasureKitCore, MeasureKitBLE, MeasureKitProbes, тесты
 ├── Sources/
 │   ├── MeasureKitCore/              Ядро протокола, не зависит от CoreBluetooth
 │   │   ├── CRC16.swift              CRC-16/MODBUS
@@ -53,8 +53,11 @@ measurekit/
 │   │   ├── TestoBLETypes.swift      GATT-константы, найденные приборы, разрешения
 │   │   ├── TestoBLECentral.swift    Сканирование и подключение
 │   │   └── TestoBLETransport.swift  Работа с сервисом FFF0 и характеристиками
-│   └── MeasureKitBLE/…
+│   ├── MeasureKitProbes/            Несколько зондов одновременно
+│   │   ├── ProbeConnection.swift    Ссылка, каналы, история и настройки одного зонда
+│   │   └── ProbeManager.swift       Подключение, активный зонд, отключение
 ├── Tests/MeasureKitCoreTests/       Тесты на верифицированных байтовых векторах
+├── Tests/MeasureKitProbesTests/     Два зонда через MockTransport
 ├── tools/
 │   ├── protocol_verify.py           Референсная реализация протокола на Python + проверки
 │   ├── decode_channelinfo.py        Декодер Measurement.Channels (из реверса)

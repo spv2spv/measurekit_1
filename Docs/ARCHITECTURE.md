@@ -5,22 +5,29 @@
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │  App/MeasureKitApp          SwiftUI: экраны, навигация, состояние │
-└───────────────┬──────────────────────────────────────────────┘
-                │ AppModel (ObservableObject)
-┌───────────────▼──────────────────────────────────────────────┐
-│  MeasureKitBLE             CoreBluetooth: скан, коннект, GATT   │
-└───────────────┬──────────────────────────────────────────────┘
-                │ TestoTransport (протокол, приведённый к двум методам)
-┌───────────────▼──────────────────────────────────────────────┐
-│  MeasureKitCore   протокол, сессия, модель данных, экспорт      │
-│                  (чистый Swift, без CoreBluetooth)              │
-└──────────────────────────────────────────────────────────────┘
+└───────┬───────────────────────────────┬──────────────────────┘
+        │ AppModel (ObservableObject)   │ TestoBLECentral
+┌───────▼──────────────────────┐        │
+│  MeasureKitProbes            │        │
+│  ProbeManager/ProbeConnection│        │
+│  несколько зондов сразу      │        │
+└───────┬──────────────────────┘        │
+        │ TestoTransport               │
+┌───────▼──────────────────────┐ ┌──────▼───────────────────────┐
+│  MeasureKitCore              │ │  MeasureKitBLE               │
+│  протокол, сессия, данные    │ │  CoreBluetooth: скан, GATT   │
+└──────────────────────────────┘ └──────────────────────────────┘
 ```
+
+`MeasureKitProbes` знает и про `TestoSession` из ядра, и про найденный прибор
+(`TestoBLEDevice`) из BLE-слоя: он держит по одному `ProbeConnection` на зонд, а
+`AppModel` читает из него активный зонд.
 
 Граница между `MeasureKitBLE` и `MeasureKitCore` — это `TestoTransport`:
 
 ```swift
 public protocol TestoTransport: AnyObject {
+    var identifier: UUID { get }
     var onStateChange: ((TestoConnectionState) -> Void)? { get set }
     var onData: (([UInt8]) -> Void)? { get set }
     func connect(to identifier: UUID)
@@ -28,6 +35,9 @@ public protocol TestoTransport: AnyObject {
     func send(_ bytes: [UInt8])
 }
 ```
+
+По `identifier` менеджер находит `ProbeConnection`, которому принадлежит
+подключённый транспорт, поэтому колбэки одного зонда не попадают в другой.
 
 Благодаря этому ядро протокола тестируется без радиомодуля и без прибора: в тестах
 используется `MockTransport`, который имитирует приём и фиксирует отправленные байты.
@@ -55,6 +65,11 @@ BLE-нотификация (FFF2)
                                                      TJFExporter / CSVExporter
 ```
 
+Кадры от `TestoBLETransport` попадают в `TestoSession` своего зонда:
+`ProbeManager` создаёт сессию на каждый транспорт и направляет её колбэки в
+соответствующий `ProbeConnection`, поэтому измерение одного зонда не меняет
+каналы и историю другого.
+
 ## Ключевые типы
 
 | Тип | Модуль | Ответственность |
@@ -65,6 +80,8 @@ BLE-нотификация (FFF2)
 | `TestoCommand` / `TestoHandshake` | Core | Коды команд и последовательности |
 | `TestoMeasurementDecoder` | Core | Декодирование `Measurement.Values` |
 | `TestoSession` | Core | Сессионный автомат, handshake, подписка |
+| `ProbeConnection` | Probes | Ссылка, сессия, каналы, история и настройки одного зонда |
+| `ProbeManager` | Probes | Несколько зондов сразу, активный зонд, подключение и отключение |
 | `TestoChannelRegistry` | Core | Имена и единицы каналов по моделям |
 | `MeasurementRecording` / `RecordingStore` | Core | Записи измерений и их хранение |
 | `TJFExporter` / `CSVExporter` | Core | Форматы выгрузки |
@@ -97,6 +114,7 @@ BLE-нотификация (FFF2)
 
 * iOS 17+, SwiftUI, `CoreBluetooth`.
 * Swift Package Manager: `MeasureKitCore` (iOS 17 / macOS 14), `MeasureKitBLE`,
-  тестовый таргет `MeasureKitCoreTests`.
+  `MeasureKitProbes`; тестовые таргеты `MeasureKitCoreTests` и
+  `MeasureKitProbesTests` (два зонда через `MockTransport`).
 * Внешних зависимостей нет — это осознанное решение: цепочка поставки приложения,
   которое обращается к оборудованию, должна быть минимальной.
