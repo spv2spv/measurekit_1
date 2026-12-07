@@ -10,10 +10,16 @@ let package = Package(
     products: [
         .library(name: "MeasureKitCore", targets: ["MeasureKitCore"]),
         .library(name: "MeasureKitBLE", targets: ["MeasureKitBLE"]),
+        .library(name: "MeasureKitProbes", targets: ["MeasureKitProbes"]),
     ],
     targets: [
         .target(name: "MeasureKitCore"),
         .target(name: "MeasureKitBLE", dependencies: ["MeasureKitCore"]),
+        .target(name: "MeasureKitProbes", dependencies: ["MeasureKitCore", "MeasureKitBLE"]),
         .testTarget(name: "MeasureKitCoreTests", dependencies: ["MeasureKitCore"]),
+        .testTarget(
+            name: "MeasureKitProbesTests",
+            dependencies: ["MeasureKitCore", "MeasureKitBLE", "MeasureKitProbes"]
+        ),
     ]
 )

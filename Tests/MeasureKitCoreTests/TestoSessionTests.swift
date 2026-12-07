@@ -4,6 +4,8 @@ import XCTest
 
 /// A transport that records everything and can inject frames.
 final class MockTransport: TestoTransport {
+    let identifier = UUID()
+
     var onStateChange: ((TestoConnectionState) -> Void)?
     var onData: (([UInt8]) -> Void)?
 

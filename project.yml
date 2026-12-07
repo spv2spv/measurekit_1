@@ -50,6 +50,8 @@ targets:
         product: MeasureKitCore
       - package: MeasureKit
         product: MeasureKitBLE
+      - package: MeasureKit
+        product: MeasureKitProbes
     settings:
       base:
         PRODUCT_NAME: MeasureKit

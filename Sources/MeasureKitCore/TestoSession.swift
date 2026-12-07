@@ -26,6 +26,11 @@ public enum TestoConnectionState: Equatable, Sendable {
 /// the app need the same events: the session reacts to the state changes, and
 /// the Bluetooth manager has to know when a link comes up or goes down.
 public protocol TestoTransport: AnyObject {
+    /// Identifier of the peripheral the transport belongs to.
+    ///
+    /// The multi-probe manager uses it to hand the transport to the right
+    /// `ProbeConnection`.
+    var identifier: UUID { get }
     /// Called whenever the connection state changes.
     var onStateChange: ((TestoConnectionState) -> Void)? { get set }
     /// Called with every chunk of received bytes.

@@ -1,14 +1,14 @@
 import Foundation
 
 /// Temperature unit of the live screen and the reports.
-enum TemperatureUnit: String, CaseIterable, Codable, Identifiable {
+public enum TemperatureUnit: String, CaseIterable, Codable, Identifiable {
     case celsius
     case fahrenheit
     case kelvin
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .celsius: return "Celsius"
         case .fahrenheit: return "Fahrenheit"
@@ -16,7 +16,7 @@ enum TemperatureUnit: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    var symbol: String {
+    public var symbol: String {
         switch self {
         case .celsius: return "°C"
         case .fahrenheit: return "°F"
@@ -25,7 +25,7 @@ enum TemperatureUnit: String, CaseIterable, Codable, Identifiable {
     }
 
     /// Converts a value given in degrees Celsius.
-    func fromCelsius(_ value: Float) -> Float {
+    public func fromCelsius(_ value: Float) -> Float {
         switch self {
         case .celsius: return value
         case .fahrenheit: return value * 9 / 5 + 32
@@ -34,7 +34,7 @@ enum TemperatureUnit: String, CaseIterable, Codable, Identifiable {
     }
 
     /// Converts a value of any supported unit back to degrees Celsius.
-    func toCelsius(_ value: Float, unit: String) -> Float {
+    public func toCelsius(_ value: Float, unit: String) -> Float {
         switch unit {
         case "°F", "F": return (value - 32) * 5 / 9
         case "K": return value - 273.15
@@ -44,16 +44,16 @@ enum TemperatureUnit: String, CaseIterable, Codable, Identifiable {
 }
 
 /// Pressure unit of the live screen and the reports.
-enum PressureUnit: String, CaseIterable, Codable, Identifiable {
+public enum PressureUnit: String, CaseIterable, Codable, Identifiable {
     case pascal
     case hectopascal
     case millibar
     case bar
     case psi
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .pascal: return "Pascal"
         case .hectopascal: return "Hectopascal"
@@ -63,7 +63,7 @@ enum PressureUnit: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    var symbol: String {
+    public var symbol: String {
         switch self {
         case .pascal: return "Pa"
         case .hectopascal: return "hPa"
@@ -74,7 +74,7 @@ enum PressureUnit: String, CaseIterable, Codable, Identifiable {
     }
 
     /// Converts a value given in pascal.
-    func fromPascal(_ value: Float) -> Float {
+    public func fromPascal(_ value: Float) -> Float {
         switch self {
         case .pascal: return value
         case .hectopascal, .millibar: return value / 100
@@ -85,42 +85,35 @@ enum PressureUnit: String, CaseIterable, Codable, Identifiable {
 }
 
 /// Alarm window of one channel.
-struct ChannelLimit: Codable, Equatable {
-    var minimum: Float?
-    var maximum: Float?
+public struct ChannelLimit: Codable, Equatable {
+    public var minimum: Float?
+    public var maximum: Float?
 
-    var isEmpty: Bool { minimum == nil && maximum == nil }
+    public init(minimum: Float? = nil, maximum: Float? = nil) {
+        self.minimum = minimum
+        self.maximum = maximum
+    }
+
+    public var isEmpty: Bool { minimum == nil && maximum == nil }
 }
 
 /// Per instrument measurement settings.
-struct MeasurementConfiguration: Codable, Equatable {
-    var temperatureUnit: TemperatureUnit = .celsius
-    var pressureUnit: PressureUnit = .hectopascal
+///
+/// The settings belong to one connected probe: switching between two probes
+/// also switches the units, the damping and the visible channels.
+public struct MeasurementConfiguration: Codable, Equatable {
+    public var temperatureUnit: TemperatureUnit = .celsius
+    public var pressureUnit: PressureUnit = .hectopascal
     /// Smoothing between 0 (off) and 0.9 (heavy).
-    var damping: Double = 0
-    var hiddenChannels: Set<UInt32> = []
-    var limits: [String: ChannelLimit] = [:]
+    public var damping: Double = 0
+    public var hiddenChannels: Set<UInt32> = []
+    public var limits: [String: ChannelLimit] = [:]
 
-    static let `default` = MeasurementConfiguration()
+    public init() {}
 
-    func limit(for channelId: UInt32) -> ChannelLimit {
+    public static let `default` = MeasurementConfiguration()
+
+    public func limit(for channelId: UInt32) -> ChannelLimit {
         limits[String(channelId)] ?? ChannelLimit()
-    }
-}
-
-/// Persists the measurement settings per instrument model.
-enum MeasurementConfigurationStore {
-    private static let prefix = "measurekit.configuration."
-
-    static func load(model: String) -> MeasurementConfiguration {
-        guard let data = UserDefaults.standard.data(forKey: prefix + model),
-              let value = try? JSONDecoder().decode(MeasurementConfiguration.self, from: data)
-        else { return .default }
-        return value
-    }
-
-    static func save(_ configuration: MeasurementConfiguration, model: String) {
-        guard let data = try? JSONEncoder().encode(configuration) else { return }
-        UserDefaults.standard.set(data, forKey: prefix + model)
     }
 }
