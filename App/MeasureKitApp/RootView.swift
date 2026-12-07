@@ -1,23 +1,42 @@
 import SwiftUI
 
-/// The three main areas of the application.
+/// The areas of the application reachable from the bottom bar.
+enum AppTab: Hashable {
+    case home
+    case devices
+    case records
+    case settings
+}
+
+/// The main areas of the application.
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
 
+    @State private var selection: AppTab = .home
+
     var body: some View {
-        TabView {
+        TabView(selection: $selection) {
+            HomeView(selection: $selection)
+                .tag(AppTab.home)
+                .tabItem {
+                    Label("Home", systemImage: "house")
+                }
+
             DevicesView()
+                .tag(AppTab.devices)
                 .tabItem {
                     Label("Devices", systemImage: "antenna.radiowaves.left.and.right")
                 }
 
             RecordsView()
+                .tag(AppTab.records)
                 .tabItem {
                     Label("Records", systemImage: "list.bullet.rectangle")
                 }
 
             SettingsView()
+                .tag(AppTab.settings)
                 .tabItem {
                     Label("Settings", systemImage: "gearshape")
                 }
