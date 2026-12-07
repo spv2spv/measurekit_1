@@ -104,6 +104,15 @@ final class AppModel: ObservableObject {
     /// Number of points kept per channel.
     private let historyLimit = 600
 
+    /// Measurement settings of the connected instrument.
+    @Published private(set) var configuration: MeasurementConfiguration = .default
+
+    /// Instrument model the settings belong to.
+    private var configurationModel: String?
+
+    /// Smoothed values of the damping filter.
+    private var smoothedValues: [UInt32: Float] = [:]
+
     /// The last error that is shown as an alert.
     @Published var errorMessage: String?
 
@@ -184,6 +193,11 @@ final class AppModel: ObservableObject {
         return discoveredDevices.first { $0.id == id }
     }
 
+    /// Channels that are shown on the live screen.
+    var visibleChannels: [TestoChannelDescriptor] {
+        channels.filter { !configuration.hiddenChannels.contains($0.channelId) }
+    }
+
     /// The last reading of a channel, if the channel has been reported.
     func reading(for channelId: UInt32) -> TestoChannelReading? {
         channelReadings[channelId]
@@ -195,12 +209,85 @@ final class AppModel: ObservableObject {
         guard let reading = channelReadings[channelId], reading.hasValue else {
             return "—"
         }
-        return Formatting.value(reading.value, unit: unit(for: channelId))
+
+        let descriptor = descriptor(for: channelId, modelIdentifier: instrument?.modelIdentifier)
+        let value = smoothed(reading.value, channelId: channelId)
+
+        switch descriptor.quantity {
+        case .temperature:
+            let celsius = configuration.temperatureUnit.toCelsius(value, unit: descriptor.unit)
+            return Formatting.value(configuration.temperatureUnit.fromCelsius(celsius),
+                                    unit: configuration.temperatureUnit.symbol)
+        case .pressure, .differentialPressure:
+            let pascal = pascals(value, unit: descriptor.unit)
+            return Formatting.value(configuration.pressureUnit.fromPascal(pascal),
+                                    unit: configuration.pressureUnit.symbol)
+        default:
+            return Formatting.value(value, unit: descriptor.unit)
+        }
     }
 
-    /// The unit of a channel, taken from the registry.
+    /// The unit of a channel after the configured conversion.
     func unit(for channelId: UInt32) -> String {
-        descriptor(for: channelId, modelIdentifier: instrument?.modelIdentifier).unit
+        let descriptor = descriptor(for: channelId, modelIdentifier: instrument?.modelIdentifier)
+        switch descriptor.quantity {
+        case .temperature: return configuration.temperatureUnit.symbol
+        case .pressure, .differentialPressure: return configuration.pressureUnit.symbol
+        default: return descriptor.unit
+        }
+    }
+
+    // MARK: - Measurement configuration
+
+    func setTemperatureUnit(_ unit: TemperatureUnit) {
+        configuration.temperatureUnit = unit
+        persistConfiguration()
+    }
+
+    func setPressureUnit(_ unit: PressureUnit) {
+        configuration.pressureUnit = unit
+        persistConfiguration()
+    }
+
+    func setDamping(_ value: Double) {
+        configuration.damping = min(max(value, 0), 0.9)
+        smoothedValues.removeAll()
+        persistConfiguration()
+    }
+
+    func setChannel(_ channelId: UInt32, hidden: Bool) {
+        if hidden {
+            configuration.hiddenChannels.insert(channelId)
+        } else {
+            configuration.hiddenChannels.remove(channelId)
+        }
+        persistConfiguration()
+    }
+
+    private func persistConfiguration() {
+        guard let configurationModel else { return }
+        MeasurementConfigurationStore.save(configuration, model: configurationModel)
+    }
+
+    /// Exponential smoothing used when damping is on. The stored recording
+    /// keeps the raw values, only the display is smoothed.
+    private func smoothed(_ value: Float, channelId: UInt32) -> Float {
+        let damping = configuration.damping
+        guard damping > 0 else { return value }
+        let previous = smoothedValues[channelId] ?? value
+        let next = previous + (value - previous) * Float(1 - damping)
+        smoothedValues[channelId] = next
+        return next
+    }
+
+    /// Converts a pressure value of the instrument unit to pascal.
+    private func pascals(_ value: Float, unit: String) -> Float {
+        switch unit {
+        case "hPa", "mbar": return value * 100
+        case "bar": return value * 100_000
+        case "kPa": return value * 1_000
+        default: return value
+        }
     }
 
     /// Description of a channel: the registry first, then the property name the
@@ -274,6 +361,12 @@ final class AppModel: ObservableObject {
         history = [:]
         recentFrames = []
         lastMeasurementAt = nil
+        smoothedValues = [:]
+
+        let model = instrument?.modelIdentifier ?? device.name
+        configurationModel = model
+        configuration = MeasurementConfigurationStore.load(model: model)
+
         connectionState = .connecting
         central.connect(to: device)
     }
@@ -287,6 +380,7 @@ final class AppModel: ObservableObject {
         instrument = nil
         channelReadings = [:]
         history = [:]
+        smoothedValues = [:]
         connectionState = .disconnected
         stopRecording()
     }
@@ -527,6 +621,7 @@ final class AppModel: ObservableObject {
         connectedDevice = nil
         instrument = nil
         channelReadings = [:]
+        smoothedValues = [:]
         connectionState = .disconnected
         stopRecording()
     }

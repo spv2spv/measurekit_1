@@ -10,6 +10,9 @@ struct LiveMeasurementView: View {
     /// The instrument the screen belongs to.
     let device: TestoBLEDevice
 
+    /// Whether the measurement settings sheet is open.
+    @State private var isConfiguring = false
+
     var body: some View {
         List {
             connectionSection
@@ -21,6 +24,19 @@ struct LiveMeasurementView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(device.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    isConfiguring = true
+                } label: {
+                    Label("Measurement settings", systemImage: "slider.horizontal.3")
+                }
+            }
+        }
+        .sheet(isPresented: $isConfiguring) {
+            MeasurementConfigurationView()
+                .environmentObject(model)
+        }
         .onAppear {
             model.refreshBluetoothAuthorization()
         }
@@ -61,11 +77,11 @@ struct LiveMeasurementView: View {
                 }
             }
 
-            if model.channels.isEmpty {
+            if model.visibleChannels.isEmpty {
                 Text("Waiting for the first measurement of the instrument …")
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(model.channels) { channel in
+                ForEach(model.visibleChannels) { channel in
                     HStack {
                         Text(channel.name)
                         Spacer()
@@ -85,7 +101,7 @@ struct LiveMeasurementView: View {
     /// History of the first channel as a line chart.
     private var chartSection: some View {
         Section("Chart") {
-            if let channel = model.channels.first,
+            if let channel = model.visibleChannels.first,
                let points = model.history[channel.channelId], points.count > 1 {
                 Chart(points) { point in
                     LineMark(
