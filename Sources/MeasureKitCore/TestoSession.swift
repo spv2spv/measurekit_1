@@ -178,12 +178,16 @@ public final class TestoSession {
                     // the readings is decoded and the others are expected.
                     var probe = ByteReader(frame.payload)
                     guard let name = try? probe.readString() else { break }
-                    guard name == TestoMeasurementDecoder.valuesProperty else {
+
+                    if name == TestoMeasurementDecoder.valuesProperty {
+                        let measurements = try TestoMeasurementDecoder.decodeValues(payload: frame.payload)
+                        onMeasurement?(measurements, Date())
+                    } else if TestoPropertyChannel.measurands.contains(name) {
+                        let reading = try TestoMeasurementDecoder.decodePropertyValue(payload: frame.payload)
+                        onMeasurement?(TestoMeasurementSet(property: name, readings: [reading]), Date())
+                    } else {
                         TestoLog.session.debug("notification \(name, privacy: .public) ignored")
-                        break
                     }
-                    let measurements = try TestoMeasurementDecoder.decodeValues(payload: frame.payload)
-                    onMeasurement?(measurements, Date())
                 case TestoCommand.success.rawValue:
                     let reply = try TestoProperty.decodeReply(payload: frame.payload)
                     onPropertyReply?(reply)

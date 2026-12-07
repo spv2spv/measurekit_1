@@ -156,10 +156,7 @@ final class AppModel: ObservableObject {
 
         for channelId in channelReadings.keys.sorted() where !known.contains(channelId) {
             known.insert(channelId)
-            result.append(
-                registry.descriptor(forChannelId: channelId, modelIdentifier: modelIdentifier)
-                    ?? TestoChannelRegistry.fallbackDescriptor(forChannelId: channelId)
-            )
+            result.append(descriptor(for: channelId, modelIdentifier: modelIdentifier))
         }
 
         return result
@@ -190,13 +187,24 @@ final class AppModel: ObservableObject {
 
     /// The unit of a channel, taken from the registry.
     func unit(for channelId: UInt32) -> String {
-        guard let descriptor = registry.descriptor(
-            forChannelId: channelId,
-            modelIdentifier: instrument?.modelIdentifier
-        ) else {
-            return TestoChannelRegistry.fallbackDescriptor(forChannelId: channelId).unit
+        descriptor(for: channelId, modelIdentifier: instrument?.modelIdentifier).unit
+    }
+
+    /// Description of a channel: the registry first, then the property name the
+    /// instrument reported, then a generic name.
+    private func descriptor(for channelId: UInt32, modelIdentifier: String?) -> TestoChannelDescriptor {
+        if let known = registry.descriptor(forChannelId: channelId, modelIdentifier: modelIdentifier) {
+            return known
         }
-        return descriptor.unit
+        if let label = channelReadings[channelId]?.label {
+            return TestoChannelDescriptor(
+                channelId: channelId,
+                name: label,
+                unit: TestoPropertyChannel.unit(for: label),
+                quantity: TestoPropertyChannel.quantity(for: label)
+            )
+        }
+        return TestoChannelRegistry.fallbackDescriptor(forChannelId: channelId)
     }
 
     // MARK: - Scanning

@@ -138,6 +138,28 @@ final class TestoSessionTests: XCTestCase {
         XCTAssertEqual(transport.sent[6][1], 0x06)
     }
 
+    func testDeliversSmartProbeProperty() {
+        let (transport, session) = makeSession()
+        var received: TestoMeasurementSet?
+        session.onMeasurement = { set, _ in received = set }
+
+        var payload: [UInt8] = [11, 0, 0, 0]
+        payload.append(contentsOf: Array("Temperature".utf8))
+        payload.append(contentsOf: [0xF1, 0x7A, 0xD5, 0x41])
+        payload.append(contentsOf: [0x01, 0x00])
+        let frame = TestoFrame(
+            command: TestoCommand.notification.rawValue,
+            sequence: 0x80,
+            payload: payload
+        )
+
+        transport.deliver(frame.encoded())
+
+        XCTAssertEqual(received?.property, "Temperature")
+        XCTAssertEqual(received?.readings.first?.label, "Temperature")
+        XCTAssertEqual(received?.readings.first?.value ?? 0, 26.686, accuracy: 0.01)
+    }
+
     func testIgnoresNotificationsThatAreNotMeasurements() {
         let (transport, session) = makeSession()
         var measurements = 0

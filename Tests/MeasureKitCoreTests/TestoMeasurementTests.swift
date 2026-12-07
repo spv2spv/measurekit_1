@@ -85,6 +85,19 @@ final class TestoMeasurementTests: XCTestCase {
         XCTAssertEqual(String(decoding: encoded[4...], as: UTF8.self), "Measurement.Values")
     }
 
+    func testDecodesSinglePropertyValue() throws {
+        var payload: [UInt8] = [11, 0, 0, 0]
+        payload.append(contentsOf: Array("Temperature".utf8))
+        payload.append(contentsOf: [0xF1, 0x7A, 0xD5, 0x41])  // 26.686
+        payload.append(contentsOf: [0x01, 0x00])
+
+        let reading = try TestoMeasurementDecoder.decodePropertyValue(payload: payload)
+        XCTAssertEqual(reading.label, "Temperature")
+        XCTAssertEqual(reading.value, 26.686, accuracy: 0.01)
+        XCTAssertEqual(reading.status, 1)
+        XCTAssertTrue(reading.hasValue)
+    }
+
     func testRejectsUnreasonableChannelCount() {
         // The count is read straight from the wire; 0xFFFFFFFF must be rejected
         // before any memory is reserved for the readings.

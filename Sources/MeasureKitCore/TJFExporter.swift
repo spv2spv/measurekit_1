@@ -64,7 +64,7 @@ public struct TJFExporter {
 
         let channels: [[String: Any]] = channelOrder.map { channelId in
             let descriptor = registry.descriptor(forChannelId: channelId, modelIdentifier: model)
-                ?? TestoChannelRegistry.fallbackDescriptor(forChannelId: channelId)
+                ?? TJFExporter.descriptor(for: channelId, in: recording)
             let entries = grouped[channelId] ?? []
 
             var type: [String: Any] = ["name": descriptor.name]
@@ -176,5 +176,24 @@ public struct TJFExporter {
         formatter.maximumFractionDigits = 2
         formatter.minimumFractionDigits = 0
         return formatter
+    }
+
+    /// Description of a channel: the registry first, then the property name the
+    /// instrument reported, then a generic name.
+    private static func descriptor(
+        for channelId: UInt32,
+        in recording: MeasurementRecording
+    ) -> TestoChannelDescriptor {
+        if let label = recording.samples.lazy.compactMap({
+            $0.readings.first { $0.channelId == channelId }?.label
+        }).first {
+            return TestoChannelDescriptor(
+                channelId: channelId,
+                name: label,
+                unit: TestoPropertyChannel.unit(for: label),
+                quantity: TestoPropertyChannel.quantity(for: label)
+            )
+        }
+        return TestoChannelRegistry.fallbackDescriptor(forChannelId: channelId)
     }
 }

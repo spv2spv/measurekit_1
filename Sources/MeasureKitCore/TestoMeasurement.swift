@@ -17,11 +17,15 @@ public struct TestoChannelReading: Codable, Equatable, Hashable, Sendable, Ident
     public let value: Float
     /// Status word that qualifies the value.
     public let status: UInt16
+    /// Property name the instrument used, when the value did not come from a
+    /// `Measurement.Values` frame (smart probes send one property per frame).
+    public let label: String?
 
-    public init(channelId: UInt32, value: Float, status: UInt16) {
+    public init(channelId: UInt32, value: Float, status: UInt16, label: String? = nil) {
         self.channelId = channelId
         self.value = value
         self.status = status
+        self.label = label
     }
 
     public var id: UInt32 { channelId }
@@ -103,6 +107,79 @@ public enum TestoMeasurementDecoder {
         }
 
         return TestoMeasurementSet(property: name, readings: readings)
+    }
+
+    /// Decodes a single value notification: `name | value f32 | status u16`.
+    ///
+    /// Smart probes (testo 915i, 549i, 115i) do not use `Measurement.Values`;
+    /// every frame carries exactly one property.
+    public static func decodePropertyValue(payload: [UInt8]) throws -> TestoChannelReading {
+        var reader = ByteReader(payload)
+        let name = try reader.readString()
+        let value = try reader.readFloat32LE()
+        let status = try reader.readUInt16LE()
+        return TestoChannelReading(
+            channelId: TestoPropertyChannel.id(for: name),
+            value: value,
+            status: status,
+            label: name
+        )
+    }
+}
+
+/// Channels of the instruments that report one property per frame.
+public enum TestoPropertyChannel {
+    /// Properties that carry a measurement. Everything else the instrument
+    /// pushes (`Errorstate`, `DataSync`, `Logging.*`) is not a reading.
+    public static let measurands: Set<String> = [
+        "Temperature",
+        "DifferentialPressure",
+        "AbsolutePressure",
+        "Pressure",
+        "Humidity",
+        "Velocity",
+        "CO2",
+        "CO2Concentration",
+        "BatteryLevel",
+    ]
+
+    /// Stable channel identifier for a property name.
+    ///
+    /// FNV-1a with the top bit set: numeric channel ids of `Measurement.Values`
+    /// are small, so a probe channel cannot collide with them.
+    public static func id(for property: String) -> UInt32 {
+        var hash: UInt32 = 2_166_136_261
+        for byte in property.utf8 {
+            hash ^= UInt32(byte)
+            hash = hash &* 16_777_619
+        }
+        return 0x8000_0000 | (hash & 0x7FFF_FFFF)
+    }
+
+    /// Unit of a probe property, when it is known.
+    public static func unit(for property: String) -> String {
+        switch property {
+        case "Temperature": return "°C"
+        case "Humidity": return "%RH"
+        case "BatteryLevel": return "%"
+        case "Velocity": return "m/s"
+        case "CO2", "CO2Concentration": return "ppm"
+        case "DifferentialPressure", "AbsolutePressure", "Pressure": return "Pa"
+        default: return ""
+        }
+    }
+
+    /// Physical quantity of a probe property.
+    public static func quantity(for property: String) -> TestoQuantity {
+        switch property {
+        case "Temperature": return .temperature
+        case "Humidity": return .humidity
+        case "Velocity": return .velocity
+        case "CO2", "CO2Concentration": return .carbonDioxide
+        case "DifferentialPressure": return .differentialPressure
+        case "AbsolutePressure", "Pressure": return .pressure
+        default: return .unknown
+        }
     }
 }
 

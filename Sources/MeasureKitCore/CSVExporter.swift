@@ -30,7 +30,7 @@ public struct CSVExporter {
 
         let descriptors = channelOrder.map { channelId -> TestoChannelDescriptor in
             registry.descriptor(forChannelId: channelId, modelIdentifier: model)
-                ?? TestoChannelRegistry.fallbackDescriptor(forChannelId: channelId)
+                ?? CSVExporter.descriptor(for: channelId, in: recording)
         }
 
         var lines: [String] = []
@@ -67,5 +67,24 @@ public struct CSVExporter {
             || field.contains("\r")
         else { return field }
         return "\"" + field.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+
+    /// Description of a channel: the registry first, then the property name the
+    /// instrument reported, then a generic name.
+    private static func descriptor(
+        for channelId: UInt32,
+        in recording: MeasurementRecording
+    ) -> TestoChannelDescriptor {
+        if let label = recording.samples.lazy.compactMap({
+            $0.readings.first { $0.channelId == channelId }?.label
+        }).first {
+            return TestoChannelDescriptor(
+                channelId: channelId,
+                name: label,
+                unit: TestoPropertyChannel.unit(for: label),
+                quantity: TestoPropertyChannel.quantity(for: label)
+            )
+        }
+        return TestoChannelRegistry.fallbackDescriptor(forChannelId: channelId)
     }
 }
