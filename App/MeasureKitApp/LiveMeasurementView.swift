@@ -76,7 +76,7 @@ struct LiveMeasurementView: View {
     }
 
     private var valuesSection: some View {
-        Section("Current values") {
+        Section {
             if let last = model.lastMeasurementAt {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let age = context.date.timeIntervalSince(last)
@@ -104,6 +104,10 @@ struct LiveMeasurementView: View {
                     }
                 }
             }
+        } header: {
+            Text("Current values")
+        } footer: {
+            Text("Channels of \(probe?.device.name ?? device.name).")
         }
     }
 
@@ -151,18 +155,48 @@ struct LiveMeasurementView: View {
                 }
             } label: {
                 Label(
-                    model.isRecording ? "Stop the recording" : "Start the recording",
+                    model.isRecording
+                        ? "Stop the recording"
+                        : "Start the recording (\(readyProbeText))",
                     systemImage: model.isRecording ? "stop.circle" : "record.circle"
                 )
             }
-            .disabled(model.connectionState != .ready)
+            .disabled(model.isRecording ? false : model.readyProbeCount == 0)
 
             if model.isRecording {
-                Text("Every measurement frame is written to the store of the records.")
+                Text("Recording \(model.recordingProbes.count) probes: \(model.recordingProbeSummary)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+
+                Text("Writing now: \(writingProbeText)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+
+                if let probe {
+                    Text(model.isWritingRecording(probe)
+                         ? "This probe writes into the recording."
+                         : "This probe no longer writes: the other probes continue.")
+                        .font(.footnote)
+                        .foregroundStyle(model.isWritingRecording(probe) ? Color.secondary : Color.orange)
+                }
+            } else {
+                Text("Every ready probe is written into one recording; each sample keeps "
+                     + "the model and serial number of the probe it came from.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// Number of probes the next recording would collect.
+    private var readyProbeText: String {
+        model.readyProbeCount == 1 ? "1 probe" : "\(model.readyProbeCount) probes"
+    }
+
+    /// Probes that still deliver frames into the running recording.
+    private var writingProbeText: String {
+        let summary = model.recordingWritingProbeSummary
+        return summary.isEmpty ? "none" : summary
     }
 
     private var diagnosticsSection: some View {

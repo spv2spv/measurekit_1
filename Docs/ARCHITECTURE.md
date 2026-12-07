@@ -59,11 +59,19 @@ BLE-нотификация (FFF2)
                                                 │
                         ┌───────────────────────┴───────────────────────┐
                         ▼                                               ▼
-             живые значения в UI                    RecordingStore.append(...)
+             живые значения в UI               RecordingStore.append(readings, probeID:)
                                                                     │
                                                                     ▼
-                                                     TJFExporter / CSVExporter
+                                              ChannelKey(probeID, channelId)
+                                                                    │
+                                                                    ▼
+                                   TJFExporter.exportFiles / CSVExporter / PDFReport
 ```
+
+С этапа B один кадр всегда принадлежит одному зонду: `MeasurementSample` хранит
+`probeID`, а канал адресуется ключом `ChannelKey(probeID:channelId:)`. Поэтому
+одинаковые `Temperature` у 915i и 605i — это два разных канала, а TJF пишется
+отдельным документом на каждый зонд (в схеме один `device` на документ).
 
 Кадры от `TestoBLETransport` попадают в `TestoSession` своего зонда:
 `ProbeManager` создаёт сессию на каждый транспорт и направляет её колбэки в
@@ -83,8 +91,11 @@ BLE-нотификация (FFF2)
 | `ProbeConnection` | Probes | Ссылка, сессия, каналы, история и настройки одного зонда |
 | `ProbeManager` | Probes | Несколько зондов сразу, активный зонд, подключение и отключение |
 | `TestoChannelRegistry` | Core | Имена и единицы каналов по моделям |
-| `MeasurementRecording` / `RecordingStore` | Core | Записи измерений и их хранение |
-| `TJFExporter` / `CSVExporter` | Core | Форматы выгрузки |
+| `ProbeIdentity` / `ChannelKey` | Core | Зонд в записи и стабильный ключ канала `probeID + channelId` |
+| `MeasurementRecording` / `RecordingStore` | Core | Записи измерений (несколько зондов) и их хранение |
+| `RecordingSession` | Core | Одна запись на несколько зондов, отключение участника |
+| `RecordingStatistics` | Core | Статистика по ключу канала, без смешивания зондов |
+| `TJFExporter` / `CSVExporter` | Core | Форматы выгрузки; TJF — документ на зонд |
 | `TestoBLECentral` | BLE | `CBCentralManager`, скан, подключение |
 | `TestoBLETransport` | BLE | Сервис `FFF0`, характеристики `FFF1`/`FFF2` |
 | `AppModel` | App | Сведение состояния BLE, сессии и хранилища |

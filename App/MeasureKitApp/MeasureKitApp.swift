@@ -11,10 +11,19 @@ struct MeasureKitApp: App {
     /// recorded measurements.
     @StateObject private var model = AppModel()
 
+    /// The application snapshots the running recording when it goes into the
+    /// background, so a termination does not lose it.
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(model)
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .background {
+                        model.applicationDidEnterBackground()
+                    }
+                }
         }
     }
 }

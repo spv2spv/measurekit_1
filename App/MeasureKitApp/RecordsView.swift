@@ -22,11 +22,13 @@ struct RecordsView: View {
                                     Text(recording.title)
                                         .font(.headline)
 
-                                    Text(recording.instrument.displayName)
+                                    Text(recording.probeSummary)
                                         .font(.subheadline)
                                         .foregroundStyle(.secondary)
 
-                                    Text("\(Formatting.timestamp(recording.startedAt)) · \(recording.samples.count) samples")
+                                    Text("\(Formatting.timestamp(recording.startedAt))"
+                                         + " · \(recording.samples.count) samples"
+                                         + " · \(recording.channelKeys.count) channels")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }

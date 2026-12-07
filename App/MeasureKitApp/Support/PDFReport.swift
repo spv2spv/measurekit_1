@@ -4,31 +4,26 @@ import UIKit
 
 /// Builds a printable PDF report of a recording.
 ///
-/// The report is a single A4 document: the instrument, a summary table per
-/// channel (count, minimum, maximum, average, last value) and the period the
-/// recording covers. It is meant to be shared or printed, not archived.
+/// The report is a single A4 document: every probe with its model and serial
+/// number, the period of the recording and one statistics table per probe
+/// (count, minimum, maximum, average, last value). Two probes that report the
+/// same channel name stay in separate tables. The document is meant to be
+/// shared or printed, not archived.
 enum PDFReport {
     private static let pageSize = CGSize(width: 595.2, height: 841.8) // A4 at 72 dpi
     private static let margin: CGFloat = 40
 
-    /// One row of the summary table.
-    private struct ChannelStat {
-        let name: String
-        let unit: String
-        let count: Int
-        let minimum: Float
-        let maximum: Float
-        let average: Float
-        let last: Float
-        let lastDate: Date
-    }
+    private static let columns: [(String, CGFloat)] = [
+        ("Channel", 0.30), ("Unit", 0.10), ("n", 0.08),
+        ("min", 0.13), ("max", 0.13), ("avg", 0.13), ("last", 0.13),
+    ]
 
     /// Builds the PDF, or `nil` when the recording has nothing to show.
     static func make(recording: MeasurementRecording, registry: TestoChannelRegistry) -> Data? {
         guard !recording.samples.isEmpty else { return nil }
 
-        let stats = statistics(recording: recording, registry: registry)
-        guard !stats.isEmpty else { return nil }
+        let groups = RecordingStatistics.groups(recording: recording, registry: registry)
+        guard !groups.isEmpty else { return nil }
 
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: pageSize))
         let contentWidth = pageSize.width - margin * 2
@@ -43,61 +38,67 @@ enum PDFReport {
 
             y = draw(recording.title,
                      font: .systemFont(ofSize: 14), color: .darkGray,
-                     x: margin, y: y, width: contentWidth) + 14
+                     x: margin, y: y, width: contentWidth) + 10
 
-            let instrument = recording.instrument
-            y = draw("Instrument: \(instrument.displayName)",
-                     font: .systemFont(ofSize: 11), color: .black,
-                     x: margin, y: y, width: contentWidth) + 2
-            y = draw("Model: \(instrument.modelIdentifier)",
-                     font: .systemFont(ofSize: 11), color: .black,
-                     x: margin, y: y, width: contentWidth) + 2
-            if let serial = instrument.serialNumber {
-                y = draw("Serial number: \(serial)",
-                         font: .systemFont(ofSize: 11), color: .black,
-                         x: margin, y: y, width: contentWidth) + 2
-            }
-            if let firmware = instrument.firmwareVersion {
-                y = draw("Firmware: \(firmware)",
-                         font: .systemFont(ofSize: 11), color: .black,
-                         x: margin, y: y, width: contentWidth) + 2
-            }
-            y = draw("Samples: \(recording.samples.count)   Channels: \(stats.count)",
+            y = draw("Instruments: \(groups.count)   Samples: \(recording.samples.count)",
                      font: .systemFont(ofSize: 11), color: .black,
                      x: margin, y: y, width: contentWidth) + 2
 
             y = draw(periodText(recording: recording),
                      font: .systemFont(ofSize: 11), color: .black,
-                     x: margin, y: y, width: contentWidth) + 18
+                     x: margin, y: y, width: contentWidth) + 16
 
-            let columns: [(String, CGFloat)] = [
-                ("Channel", 0.30), ("Unit", 0.10), ("n", 0.08),
-                ("min", 0.13), ("max", 0.13), ("avg", 0.13), ("last", 0.13),
-            ]
-            let widths = columns.map { $0.1 * contentWidth }
+            // Instruments: every probe is named, so the second one cannot get
+            // lost even if its table starts on another page.
+            y = draw("Instruments",
+                     font: .boldSystemFont(ofSize: 14), color: .black,
+                     x: margin, y: y, width: contentWidth) + 4
 
-            y = drawRow(columns.map(\.0), widths: widths, y: y,
-                        font: .boldSystemFont(ofSize: 10), color: .black)
-
-            let bottom = pageSize.height - margin - 20
-            for stat in stats {
-                if y > bottom {
+            for group in groups {
+                if y > pageBottom {
                     context.beginPage()
                     y = margin
-                    y = drawRow(columns.map(\.0), widths: widths, y: y,
-                                font: .boldSystemFont(ofSize: 10), color: .black)
                 }
-                let cells = [
-                    stat.name,
-                    stat.unit,
-                    "\(stat.count)",
-                    format(stat.minimum),
-                    format(stat.maximum),
-                    format(stat.average),
-                    format(stat.last),
-                ]
-                y = drawRow(cells, widths: widths, y: y,
-                            font: .systemFont(ofSize: 10), color: .black)
+                y = draw(group.probe.instrument.displayName,
+                         font: .boldSystemFont(ofSize: 11), color: .black,
+                         x: margin, y: y, width: contentWidth) + 1
+                y = draw(details(for: group),
+                         font: .systemFont(ofSize: 10), color: .darkGray,
+                         x: margin, y: y, width: contentWidth) + 4
+            }
+
+            // One table per probe. Equal channel names of two probes are in
+            // different tables because they belong to different channel keys.
+            for group in groups where !group.channels.isEmpty {
+                if y > pageBottom - 70 {
+                    context.beginPage()
+                    y = margin
+                }
+                y += 10
+                y = draw("\(group.probe.instrument.displayName) — \(group.probe.shortLabel)",
+                         font: .boldSystemFont(ofSize: 12), color: .black,
+                         x: margin, y: y, width: contentWidth) + 2
+                y = drawTableHeader(y: y, contentWidth: contentWidth)
+
+                let widths = columns.map { $0.1 * contentWidth }
+                for stat in group.channels {
+                    if y > pageBottom {
+                        context.beginPage()
+                        y = margin
+                        y = drawTableHeader(y: y, contentWidth: contentWidth)
+                    }
+                    let cells = [
+                        stat.name,
+                        stat.unit,
+                        "\(stat.count)",
+                        format(stat.minimum),
+                        format(stat.maximum),
+                        format(stat.average),
+                        format(stat.last),
+                    ]
+                    y = drawRow(cells, widths: widths, y: y,
+                                font: .systemFont(ofSize: 10), color: .black)
+                }
             }
 
             let footer = "Generated by MeasureKit on \(dateFormatter().string(from: Date()))"
@@ -107,61 +108,29 @@ enum PDFReport {
         }
     }
 
-    // MARK: - Statistics
+    // MARK: - Layout
 
-    private static func statistics(
-        recording: MeasurementRecording,
-        registry: TestoChannelRegistry
-    ) -> [ChannelStat] {
-        let model = recording.instrument.modelIdentifier
-        var names: [UInt32: String] = [:]
-        var units: [UInt32: String] = [:]
-        var counts: [UInt32: Int] = [:]
-        var minimums: [UInt32: Float] = [:]
-        var maximums: [UInt32: Float] = [:]
-        var sums: [UInt32: Float] = [:]
-        var lasts: [UInt32: Float] = [:]
-        var lastDates: [UInt32: Date] = [:]
-        var order: [UInt32] = []
+    private static var pageBottom: CGFloat {
+        pageSize.height - margin - 24
+    }
 
-        for sample in recording.samples {
-            for reading in sample.readings where reading.hasValue {
-                let id = reading.channelId
-                if counts[id] == nil {
-                    order.append(id)
-                    let descriptor = registry.descriptor(forChannelId: id, modelIdentifier: model)
-                    names[id] = descriptor?.name
-                        ?? reading.label
-                        ?? TestoChannelRegistry.fallbackDescriptor(forChannelId: id).name
-                    units[id] = descriptor?.unit
-                        ?? reading.label.map(TestoPropertyChannel.unit(for:))
-                        ?? ""
-                    minimums[id] = reading.value
-                    maximums[id] = reading.value
-                    sums[id] = 0
-                }
-                counts[id, default: 0] += 1
-                minimums[id] = min(minimums[id] ?? reading.value, reading.value)
-                maximums[id] = max(maximums[id] ?? reading.value, reading.value)
-                sums[id, default: 0] += reading.value
-                lasts[id] = reading.value
-                lastDates[id] = sample.timestamp
-            }
+    private static func details(for group: RecordingProbeGroup) -> String {
+        var parts = ["Model: \(group.probe.instrument.modelIdentifier)"]
+        if let serial = group.probe.instrument.serialNumber, !serial.isEmpty {
+            parts.append("S/N \(serial)")
         }
-
-        return order.compactMap { id in
-            guard let count = counts[id], count > 0 else { return nil }
-            return ChannelStat(
-                name: names[id] ?? "Channel \(id)",
-                unit: units[id] ?? "",
-                count: count,
-                minimum: minimums[id] ?? 0,
-                maximum: maximums[id] ?? 0,
-                average: (sums[id] ?? 0) / Float(count),
-                last: lasts[id] ?? 0,
-                lastDate: lastDates[id] ?? recording.startedAt
-            )
+        if let firmware = group.probe.instrument.firmwareVersion, !firmware.isEmpty {
+            parts.append("Firmware \(firmware)")
         }
+        parts.append("\(group.sampleCount) samples")
+        parts.append("\(group.channels.count) channels")
+        return parts.joined(separator: " · ")
+    }
+
+    private static func drawTableHeader(y: CGFloat, contentWidth: CGFloat) -> CGFloat {
+        let widths = columns.map { $0.1 * contentWidth }
+        return drawRow(columns.map(\.0), widths: widths, y: y,
+                       font: .boldSystemFont(ofSize: 10), color: .black)
     }
 
     // MARK: - Drawing

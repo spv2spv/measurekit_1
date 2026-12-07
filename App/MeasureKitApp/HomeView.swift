@@ -67,8 +67,13 @@ struct HomeView: View {
             }
 
             if model.isRecording {
-                Label("Recording in progress", systemImage: "record.circle")
-                    .foregroundStyle(.red)
+                Label(
+                    model.recordingProbes.isEmpty
+                        ? "Recording in progress"
+                        : "Recording: \(model.recordingProbeSummary)",
+                    systemImage: "record.circle"
+                )
+                .foregroundStyle(.red)
             }
         } header: {
             Text("Connected probes")

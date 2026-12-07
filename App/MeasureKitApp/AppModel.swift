@@ -89,6 +89,13 @@ final class AppModel: ObservableObject {
     /// Whether a recording is currently being written.
     @Published private(set) var isRecording = false
 
+    /// Probes that started the active recording, in start order.
+    @Published private(set) var recordingProbes: [ProbeIdentity] = []
+
+    /// Technical keys of the probes that still deliver frames into the
+    /// active recording.
+    @Published private(set) var recordingWritingProbeIDs: Set<String> = []
+
     /// The last property reply of an instrument, shown for diagnostics.
     @Published private(set) var lastPropertyReply: String?
 
@@ -120,8 +127,9 @@ final class AppModel: ObservableObject {
     private let central: TestoBLECentral
     private let probes: ProbeManager
 
-    /// The probe whose measurements the running recording collects.
-    private var recordingProbeID: UUID?
+    /// The recording across probes; keeps the participants and ignores frames
+    /// of probes that stopped writing.
+    private let recordingSession: RecordingSession
 
     /// The probe whose data the published mirrors currently hold.
     private var mirroredProbeID: UUID?
@@ -136,6 +144,7 @@ final class AppModel: ObservableObject {
 
         let store = RecordingStore(fileURL: AppModel.recordingsFileURL())
         self.store = store
+        recordingSession = RecordingSession(store: store)
 
         central = TestoBLECentral(queue: .main)
         probes = ProbeManager()
@@ -205,6 +214,29 @@ final class AppModel: ObservableObject {
     /// The last reading of a channel, if the channel has been reported.
     func reading(for channelId: UInt32) -> TestoChannelReading? {
         channelReadings[channelId]
+    }
+
+    /// Number of connected probes that can write a measurement.
+    var readyProbeCount: Int {
+        probes.connectedProbes.filter { $0.isReady && $0.instrument != nil }.count
+    }
+
+    /// Whether a probe currently writes into the active recording.
+    func isWritingRecording(_ probe: ProbeConnection) -> Bool {
+        recordingSession.isWriting(probe.id.uuidString)
+    }
+
+    /// Compact summary of all probes of the active recording.
+    var recordingProbeSummary: String {
+        recordingProbes.map(\.shortLabel).joined(separator: " · ")
+    }
+
+    /// Compact summary of the probes that still write.
+    var recordingWritingProbeSummary: String {
+        recordingProbes
+            .filter { recordingWritingProbeIDs.contains($0.id) }
+            .map(\.shortLabel)
+            .joined(separator: " · ")
     }
 
     /// The formatted value of a channel, or an em dash when the instrument did
@@ -371,18 +403,17 @@ final class AppModel: ObservableObject {
 
     /// Makes the probe the one the screens show.
     ///
-    /// A running recording is tied to the probe it was started on and keeps
-    /// collecting that probe's frames; switching the screen therefore does not
-    /// end it.
+    /// A running recording collects every participating probe; switching the
+    /// screen therefore does not end it and does not change what is recorded.
     func activate(_ probeID: UUID) {
         probes.activate(probeID)
     }
 
     /// Closes the connection to one probe and leaves the others untouched.
+    ///
+    /// A running recording keeps going on the other probes; the last one that
+    /// leaves finishes it (see `reconcileRecording`).
     func disconnect(_ probeID: UUID) {
-        if recordingProbeID == probeID {
-            stopRecording()
-        }
         probes.disconnect(probeID)
     }
 
@@ -394,10 +425,24 @@ final class AppModel: ObservableObject {
 
     // MARK: - Recording
 
-    /// Starts a new recording of the active probe.
+    /// Starts a new recording on every ready probe.
+    ///
+    /// The active probe is the primary one; the others are written into the
+    /// same recording, each sample tagged with the probe it came from.
     func startRecording(title: String? = nil) {
-        guard let probe = probes.activeProbe, let instrument = probe.instrument else {
-            errorMessage = "No instrument is connected."
+        let ready = probes.connectedProbes.filter { $0.isReady && $0.instrument != nil }
+        guard let primary = ready.first(where: { $0.id == probes.activeProbeID }) ?? ready.first,
+              primary.instrument != nil else {
+            errorMessage = "No instrument is ready."
+            return
+        }
+
+        let identities = ready.compactMap { probe -> ProbeIdentity? in
+            guard let instrument = probe.instrument else { return nil }
+            return ProbeIdentity(id: probe.id.uuidString, instrument: instrument)
+        }
+        guard let primaryIdentity = identities.first(where: { $0.id == primary.id.uuidString }) else {
+            errorMessage = "No instrument is ready."
             return
         }
 
@@ -409,21 +454,18 @@ final class AppModel: ObservableObject {
             name = "Measurement \(Formatting.timestamp(Date()))"
         }
 
-        store.startRecording(title: name, instrument: instrument)
-        recordingProbeID = probe.id
-        isRecording = true
+        recordingSession.start(title: name, primary: primaryIdentity, additional: identities)
+        recordingProbes = recordingSession.participants
+        recordingWritingProbeIDs = recordingSession.writingProbeIDs
+        isRecording = recordingSession.isActive
     }
 
     /// Finishes the running recording and stores it.
     func stopRecording() {
-        guard store.activeRecording != nil else {
-            isRecording = false
-            recordingProbeID = nil
-            return
-        }
-        store.stopRecording()
+        recordingSession.stop()
+        recordingProbes = []
+        recordingWritingProbeIDs = []
         isRecording = false
-        recordingProbeID = nil
     }
 
     /// Removes a recording from the store.
@@ -581,11 +623,24 @@ final class AppModel: ObservableObject {
             }
         }
 
-        // A recording is tied to the probe that started it; when that probe is
-        // gone, the recording is finished instead of silently mixing probes.
-        if let probeID = recordingProbeID, probes.probe(id: probeID) == nil {
-            stopRecording()
+        // A recording loses one participant when its probe goes away; only the
+        // last one finishes the recording.
+        reconcileRecording()
+    }
+
+    /// Drops probes that left the recording and finishes it on the last one.
+    private func reconcileRecording() {
+        // Copy the set: `probeDisconnected` mutates it.
+        for probeID in Array(recordingSession.writingProbeIDs) {
+            let stillConnected = probes.connectedProbes.contains { $0.id.uuidString == probeID }
+            if !stillConnected {
+                _ = recordingSession.probeDisconnected(probeID)
+            }
         }
+
+        recordingProbes = recordingSession.participants
+        recordingWritingProbeIDs = recordingSession.writingProbeIDs
+        isRecording = recordingSession.isActive
     }
 
     private func storeMeasurement(
@@ -597,8 +652,8 @@ final class AppModel: ObservableObject {
             "measurement from \(probe.device.name, privacy: .public): \(measurement.readings.count) channels"
         )
 
-        guard store.activeRecording != nil, recordingProbeID == probe.id else { return }
-        store.append(measurement.readings, timestamp: date)
+        guard recordingSession.isWriting(probe.id.uuidString) else { return }
+        recordingSession.append(measurement.readings, from: probe.id.uuidString, timestamp: date)
     }
 
     private func handle(propertyReply: TestoPropertyReply, from probe: ProbeConnection) {

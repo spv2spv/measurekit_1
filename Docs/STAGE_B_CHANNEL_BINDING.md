@@ -286,8 +286,8 @@ T3xx, логгеры, тепловизор, принтер, облако — н�
 | `python tools/preflight_ios.py` | PASS |
 | `python tools/protocol_verify.py` | PASS |
 | `python tools/decode_channelinfo.py --selftest` | OK |
-| `python tools/verify_tjf.py` | PASS (legacy + два зонда) |
-| `swift test` / CI macOS | ожидает прогона после push |
+| `python tools/verify_tjf.py` | PASS (старый документ + два зонда) |
+| `swift test` / CI macOS | запускается push-ом; итог и номер прогона — в отчёте этапа |
 | 915i + 605i на железе | **не проверено** (нужны телефон и два зонда) |
 
 Проверка на железе остаётся открытой: в CI нет ни Bluetooth, ни зондов. Пункт
