@@ -437,6 +437,7 @@ final class AppModel: ObservableObject {
     private func handle(measurement: TestoMeasurementSet, at date: Date) {
         TestoLog.app.debug("measurement with \(measurement.readings.count) channels")
         lastMeasurementAt = date
+        lastProtocolError = nil
         for reading in measurement.readings {
             channelReadings[reading.channelId] = reading
 

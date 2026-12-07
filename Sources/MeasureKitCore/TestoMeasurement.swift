@@ -117,7 +117,8 @@ public enum TestoMeasurementDecoder {
         var reader = ByteReader(payload)
         let name = try reader.readString()
         let value = try reader.readFloat32LE()
-        let status = try reader.readUInt16LE()
+        // Some properties (battery, for example) omit the status word.
+        let status = reader.remaining >= 2 ? try reader.readUInt16LE() : 0
         return TestoChannelReading(
             channelId: TestoPropertyChannel.id(for: name),
             value: value,

@@ -196,7 +196,10 @@ public final class TestoSession {
                 }
             } catch {
                 // A frame we cannot decode must not swallow the rest of the chunk.
-                TestoLog.session.error("decode failed: \(error.localizedDescription, privacy: .public)")
+                let hex = frame.payload.map { String(format: "%02x", $0) }.joined()
+                TestoLog.session.error(
+                    "decode failed: \(error.localizedDescription, privacy: .public) payload=\(hex, privacy: .public)"
+                )
                 onProtocolError?(error)
             }
         }
