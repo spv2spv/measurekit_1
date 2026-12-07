@@ -2,7 +2,7 @@
 """
 Verification of the Testo JSON format (TJF) writer.
 
-`Sources/MeasureKitCore/TJFExporter.swift` builds the export document. This
+`Sources/MeasureKitCore/TJFExporter.swift` builds the export documents. This
 script mirrors that logic in Python and checks the result against the
 constraints of the public schema
 
@@ -16,6 +16,12 @@ The checks are the ones that the schema actually enforces:
   * every value has a timestamp and only documented keys,
   * the device object has a name and a serial,
   * the status field only uses the documented status names.
+
+The script also checks the multi-probe rule of stage B: a recording of two
+probes is written as **one document per probe**, each with its own device and
+only its own channels. The schema allows exactly one device per document, so a
+single combined document would attribute the channels of the second probe to
+the first one.
 
 The script needs no third party package.
 
@@ -90,6 +96,20 @@ UNIT_XMLID = {
     "": "UNIT_NONE",
 }
 
+# Mirrors TestoPropertyChannel.unit(for:) for the fallback of a channel that is
+# not in the registry.
+PROPERTY_UNIT = {
+    "Temperature": "°C",
+    "Humidity": "%RH",
+    "BatteryLevel": "%",
+    "Velocity": "m/s",
+    "CO2": "ppm",
+    "CO2Concentration": "ppm",
+    "DifferentialPressure": "Pa",
+    "AbsolutePressure": "Pa",
+    "Pressure": "Pa",
+}
+
 
 def status_string(status):
     """Mirrors `TJFExporter.statusString(for:)`."""
@@ -112,27 +132,84 @@ def number_string(value):
     return text if text else "0"
 
 
-def build_document(recording, registry):
-    """Mirrors `TJFExporter.makeDocument(recording:registry:)`."""
-    model = recording["modelIdentifier"]
-    channel_order = []
+def probe_identity(recording, probe_id):
+    """Mirrors `MeasurementRecording.probeIdentity(for:)`."""
+    probes = recording.get("probes") or []
+    if probe_id is not None:
+        for probe in probes:
+            if probe.get("id") == probe_id:
+                return probe["instrument"]
+    if probes:
+        return probes[0]["instrument"]
+    return {
+        "displayName": recording["displayName"],
+        "modelIdentifier": recording["modelIdentifier"],
+        "serialNumber": recording.get("serialNumber"),
+        "firmwareVersion": recording.get("firmwareVersion"),
+        "deviceIdentifier": recording.get("deviceIdentifier"),
+    }
+
+
+def probe_ids(recording):
+    """Probe ids in the order the documents are written."""
+    ids = [probe.get("id") for probe in (recording.get("probes") or [])]
+    for sample in recording.get("samples", []):
+        probe_id = sample.get("probeID")
+        if probe_id not in ids:
+            ids.append(probe_id)
+    return ids
+
+
+def channel_descriptor(recording, registry, probe_id, channel_id):
+    instrument = probe_identity(recording, probe_id)
+    descriptor = registry.get(instrument["modelIdentifier"], {}).get(channel_id)
+    if descriptor is not None:
+        return descriptor
+
+    label = None
+    for sample in recording.get("samples", []):
+        if sample.get("probeID") != probe_id:
+            continue
+        for reading in sample.get("readings", []):
+            if reading["channelId"] == channel_id:
+                label = reading.get("label")
+                break
+        if label:
+            break
+
+    if label:
+        return {
+            "name": label,
+            "unit": PROPERTY_UNIT.get(label, ""),
+            "xmlid": None,
+        }
+    return {
+        "name": f"Channel {channel_id}",
+        "unit": "",
+        "xmlid": None,
+    }
+
+
+def build_document(recording, registry, probe_id):
+    """Mirrors `TJFExporter.makeDocument(recording:registry:probeID:)`."""
     grouped = {}
-    for sample in recording["samples"]:
-        for reading in sample["readings"]:
-            if reading["channelId"] not in grouped:
-                grouped[reading["channelId"]] = []
-                channel_order.append(reading["channelId"])
-            grouped[reading["channelId"]].append((reading, sample["timestamp"]))
+    channel_order = []
+    for sample in recording.get("samples", []):
+        if sample.get("probeID") != probe_id:
+            continue
+        for reading in sample.get("readings", []):
+            channel_id = reading["channelId"]
+            if channel_id not in grouped:
+                grouped[channel_id] = []
+                channel_order.append(channel_id)
+            grouped[channel_id].append((reading, sample["timestamp"]))
+
+    if not channel_order:
+        return {}
 
     channels = []
     for channel_id in channel_order:
-        descriptor = registry.get(model, {}).get(channel_id)
-        if descriptor is None:
-            descriptor = {
-                "name": f"Channel {channel_id}",
-                "unit": "",
-                "xmlid": None,
-            }
+        descriptor = channel_descriptor(recording, registry, probe_id, channel_id)
 
         channel_type = {"name": descriptor["name"]}
         if descriptor["name"]:
@@ -156,14 +233,15 @@ def build_document(recording, registry):
 
         channels.append({"type": channel_type, "unit": unit, "values": values})
 
+    instrument = probe_identity(recording, probe_id)
     device = {
-        "name": recording["displayName"],
-        "serial": recording["serialNumber"] or "",
+        "name": instrument["displayName"],
+        "serial": instrument.get("serialNumber") or "",
     }
-    if recording.get("deviceIdentifier"):
-        device["deviceIdentifier"] = recording["deviceIdentifier"]
-    if recording.get("firmwareVersion"):
-        device["firmwareVersion"] = recording["firmwareVersion"]
+    if instrument.get("deviceIdentifier"):
+        device["deviceIdentifier"] = instrument["deviceIdentifier"]
+    if instrument.get("firmwareVersion"):
+        device["firmwareVersion"] = instrument["firmwareVersion"]
 
     document = {
         "channels": channels,
@@ -176,6 +254,16 @@ def build_document(recording, registry):
     if recording.get("title"):
         document["properties"] = {"title": recording["title"]}
     return document
+
+
+def build_documents(recording, registry):
+    """Mirrors `TJFExporter.exportFiles(recording:registry:)`."""
+    documents = []
+    for probe_id in probe_ids(recording):
+        document = build_document(recording, registry, probe_id)
+        if document:
+            documents.append((probe_id, document))
+    return documents
 
 
 def check_document(document):
@@ -238,8 +326,8 @@ def check_document(document):
     return problems
 
 
-def main():
-    recording = {
+def legacy_recording():
+    return {
         "title": "Kitchen",
         "displayName": "testo 550s",
         "modelIdentifier": "testo 550s",
@@ -267,32 +355,143 @@ def main():
         ],
     }
 
+
+def multi_probe_recording():
+    return {
+        "title": "Two probes",
+        "displayName": "T915i SN:111",
+        "modelIdentifier": "915i",
+        "serialNumber": "111",
+        "startedAt": 1700000000.0,
+        "probes": [
+            {
+                "id": "probe-a",
+                "instrument": {
+                    "displayName": "T915i SN:111",
+                    "modelIdentifier": "915i",
+                    "serialNumber": "111",
+                    "deviceIdentifier": "probe-a",
+                },
+            },
+            {
+                "id": "probe-b",
+                "instrument": {
+                    "displayName": "T605i SN:222",
+                    "modelIdentifier": "605i",
+                    "serialNumber": "222",
+                    "deviceIdentifier": "probe-b",
+                },
+            },
+        ],
+        "samples": [
+            {
+                "probeID": "probe-a",
+                "timestamp": 1700000000.0,
+                "readings": [
+                    {"channelId": 2147483648, "value": 26.5, "status": 0},
+                ],
+            },
+            {
+                "probeID": "probe-b",
+                "timestamp": 1700000001.0,
+                "readings": [
+                    {"channelId": 2147483648, "value": 21.5, "status": 0},
+                    {"channelId": 2147483649, "value": 45.5, "status": 0},
+                ],
+            },
+        ],
+    }
+
+
+def main():
     registry = {
         "testo 550s": {
             1: {"name": "T1", "unit": "°C", "xmlid": "T_Ambient"},
             2: {"name": "P1", "unit": "hPa", "xmlid": "P_Absolute"},
-        }
+        },
+        "915i": {
+            2147483648: {"name": "Temperature", "unit": "°C", "xmlid": None},
+        },
+        "605i": {
+            2147483648: {"name": "Temperature", "unit": "°C", "xmlid": None},
+            2147483649: {"name": "Humidity", "unit": "%RH", "xmlid": None},
+        },
     }
 
-    document = build_document(recording, registry)
-    problems = check_document(document)
+    problems = []
 
-    print("== Document ==")
-    print(json.dumps(document, ensure_ascii=False, indent=2))
+    # A recording written before stage B: one instrument, one document.
+    legacy_documents = build_documents(legacy_recording(), registry)
+    if len(legacy_documents) != 1:
+        problems.append(f"legacy: expected 1 document, got {len(legacy_documents)}")
+    else:
+        probe_id, document = legacy_documents[0]
+        if probe_id is not None:
+            problems.append(f"legacy: expected no probe id, got {probe_id!r}")
+        problems.extend(check_document(document))
+
+    # Two probes with the same Temperature: one document per probe, and every
+    # document keeps only the channels of its own device.
+    multi_documents = build_documents(multi_probe_recording(), registry)
+    if len(multi_documents) != 2:
+        problems.append(f"multi: expected 2 documents, got {len(multi_documents)}")
+    else:
+        expected = {
+            "probe-a": ("111", 26.5, 1),
+            "probe-b": ("222", 21.5, 2),
+        }
+        for probe_id, document in multi_documents:
+            problems.extend(check_document(document))
+            serial, temperature, channel_count = expected[probe_id]
+            if document["device"]["serial"] != serial:
+                problems.append(
+                    f"multi {probe_id}: device serial {document['device']['serial']!r}, expected {serial!r}"
+                )
+            channels = document["channels"]
+            if len(channels) != channel_count:
+                problems.append(
+                    f"multi {probe_id}: {len(channels)} channels, expected {channel_count}"
+                )
+            values = [
+                value["value"]
+                for channel in channels
+                for value in channel["values"]
+                if channel["type"]["name"] == "Temperature"
+            ]
+            if values != [temperature]:
+                problems.append(
+                    f"multi {probe_id}: temperature values {values}, expected {[temperature]}"
+                )
+
+        # The second probe's channels must not be in the first document.
+        first_document = next(document for probe_id, document in multi_documents if probe_id == "probe-a")
+        first_names = [channel["type"]["name"] for channel in first_document["channels"]]
+        if "Humidity" in first_names:
+            problems.append("multi: the first document contains the second probe's Humidity")
+
+    print("== Documents ==")
+    for probe_id, document in legacy_documents:
+        print(f"legacy ({probe_id!r}): device={document['device']['name']!r} "
+              f"channels={len(document['channels'])}")
+    for probe_id, document in multi_documents:
+        names = ", ".join(channel["type"]["name"] for channel in document["channels"])
+        print(f"multi ({probe_id!r}): device={document['device']['name']!r} "
+              f"serial={document['device']['serial']!r} channels=[{names}]")
 
     print()
-    print("== Schema constraints ==")
+    print("== Schema constraints and probe binding ==")
     if problems:
         for problem in problems:
             print(f"  FAIL {problem}")
     else:
         print("  PASS all constraints of measurement-slim-v2.0.0.json are met")
+        print("  PASS every probe is a separate TJF document with its own device")
 
     print()
     if problems:
         print(f"RESULT: FAIL ({len(problems)} problem(s))")
         return 1
-    print("RESULT: PASS - the export document is schema conform")
+    print("RESULT: PASS - the export documents are schema conform and probe bound")
     return 0
 
 

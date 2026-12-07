@@ -1,5 +1,26 @@
 import Foundation
 
+/// One TJF file of a recording.
+///
+/// The Testo JSON format allows exactly one `device` per document, so a
+/// recording of several probes is exported as one document per probe instead of
+/// one document in which the channels of the second probe would be attributed
+/// to the first one.
+public struct TJFExportFile: Equatable, Sendable {
+    /// Probe the document belongs to; `nil` for a legacy single-probe record.
+    public let probeID: String?
+    /// Compact label of the probe, e.g. `915i S/N 83237649`.
+    public let probeLabel: String
+    /// The document itself.
+    public let data: Data
+
+    public init(probeID: String?, probeLabel: String, data: Data) {
+        self.probeID = probeID
+        self.probeLabel = probeLabel
+        self.data = data
+    }
+}
+
 /// Exports recordings in the Testo JSON format (TJF).
 ///
 /// The structure follows the public schema
@@ -25,29 +46,69 @@ public struct TJFExporter {
         self.measuringPointName = measuringPointName
     }
 
-    /// Builds the JSON document of a recording.
-    public func export(recording: MeasurementRecording, registry: TestoChannelRegistry = .empty) -> Data {
-        // The schema requires a non-empty channel list, so an empty recording
-        // must not produce a file at all.
-        guard !recording.samples.isEmpty else { return Data() }
-        let document = makeDocument(recording: recording, registry: registry)
-        guard !document.isEmpty else { return Data() }
-        // The document is built as a dictionary because the Testo JSON format
-        // mixes objects, arrays and free-form additional data.
-        let options: JSONSerialization.WritingOptions = [.prettyPrinted, .sortedKeys]
-        guard let data = try? JSONSerialization.data(withJSONObject: document, options: options) else {
-            return Data()
+    /// Builds one document per probe of the recording.
+    ///
+    /// A legacy or single-probe recording yields exactly one file with the same
+    /// shape as before. A probe without any value is left out: the schema
+    /// requires a non-empty channel list.
+    public func exportFiles(
+        recording: MeasurementRecording,
+        registry: TestoChannelRegistry = .empty
+    ) -> [TJFExportFile] {
+        guard !recording.samples.isEmpty else { return [] }
+
+        return probeIDs(in: recording).compactMap { probeID in
+            let document = makeDocument(recording: recording, registry: registry, probeID: probeID)
+            guard !document.isEmpty else { return nil }
+            let options: JSONSerialization.WritingOptions = [.prettyPrinted, .sortedKeys]
+            guard let data = try? JSONSerialization.data(withJSONObject: document, options: options) else {
+                return nil
+            }
+            return TJFExportFile(
+                probeID: probeID,
+                probeLabel: recording.probeIdentity(for: probeID).shortLabel,
+                data: data
+            )
         }
-        return data
     }
 
-    /// Builds the JSON document of a recording as a dictionary.
-    public func makeDocument(recording: MeasurementRecording, registry: TestoChannelRegistry = .empty) -> [String: Any] {
-        let model = recording.instrument.modelIdentifier
+    /// Builds the document of a single-probe or legacy recording.
+    ///
+    /// Returns empty data for a recording of several probes: the caller has to
+    /// use `exportFiles` so that the second probe is not silently lost.
+    public func export(
+        recording: MeasurementRecording,
+        registry: TestoChannelRegistry = .empty
+    ) -> Data {
+        let files = exportFiles(recording: recording, registry: registry)
+        guard files.count == 1 else { return Data() }
+        return files[0].data
+    }
+
+    /// Builds the JSON document of the first probe of a recording.
+    ///
+    /// Kept for callers that inspect one document; `exportFiles` is the API
+    /// that keeps every probe.
+    public func makeDocument(
+        recording: MeasurementRecording,
+        registry: TestoChannelRegistry = .empty
+    ) -> [String: Any] {
+        guard let probeID = probeIDs(in: recording).first else { return [:] }
+        return makeDocument(recording: recording, registry: registry, probeID: probeID)
+    }
+
+    /// Builds the JSON document of one probe of a recording.
+    public func makeDocument(
+        recording: MeasurementRecording,
+        registry: TestoChannelRegistry = .empty,
+        probeID: String?
+    ) -> [String: Any] {
+        let probe = recording.probeIdentity(for: probeID)
+        let model = probe.instrument.modelIdentifier
         var channelOrder: [UInt32] = []
         var grouped: [UInt32: [(reading: TestoChannelReading, timestamp: Date)]] = [:]
 
-        for sample in recording.samples {
+        for sample in recording.samples where sample.probeID == probeID {
             for reading in sample.readings {
                 if grouped[reading.channelId] == nil {
                     grouped[reading.channelId] = []
@@ -64,7 +125,7 @@ public struct TJFExporter {
 
         let channels: [[String: Any]] = channelOrder.map { channelId in
             let descriptor = registry.descriptor(forChannelId: channelId, modelIdentifier: model)
-                ?? TJFExporter.descriptor(for: channelId, in: recording)
+                ?? TJFExporter.descriptor(for: channelId, in: recording, probeID: probeID)
             let entries = grouped[channelId] ?? []
 
             var type: [String: Any] = ["name": descriptor.name]
@@ -103,13 +164,13 @@ public struct TJFExporter {
         }
 
         var device: [String: Any] = [
-            "name": recording.instrument.displayName,
-            "serial": recording.instrument.serialNumber ?? "",
+            "name": probe.instrument.displayName,
+            "serial": probe.instrument.serialNumber ?? "",
         ]
-        if let identifier = recording.instrument.deviceIdentifier {
+        if let identifier = probe.instrument.deviceIdentifier {
             device["deviceIdentifier"] = identifier
         }
-        if let firmware = recording.instrument.firmwareVersion {
+        if let firmware = probe.instrument.firmwareVersion {
             device["firmwareVersion"] = firmware
         }
 
@@ -129,6 +190,16 @@ public struct TJFExporter {
         }
 
         return document
+    }
+
+    /// Probe ids in the order the documents are written: the probes stored in
+    /// the recording first, then any probe that only appears in samples.
+    private func probeIDs(in recording: MeasurementRecording) -> [String?] {
+        var ids: [String?] = recording.probes.map { Optional($0.id) }
+        for key in recording.channelKeys where !ids.contains(where: { $0 == key.probeID }) {
+            ids.append(key.probeID)
+        }
+        return ids
     }
 
     /// Maps a raw status word onto the status names of the Testo JSON format.
@@ -180,13 +251,18 @@ public struct TJFExporter {
 
     /// Description of a channel: the registry first, then the property name the
     /// instrument reported, then a generic name.
+    ///
+    /// The label is taken only from samples of the same probe, so two probes
+    /// with equal property names cannot borrow each other's description.
     private static func descriptor(
         for channelId: UInt32,
-        in recording: MeasurementRecording
+        in recording: MeasurementRecording,
+        probeID: String?
     ) -> TestoChannelDescriptor {
-        if let label = recording.samples.lazy.compactMap({
-            $0.readings.first { $0.channelId == channelId }?.label
-        }).first {
+        if let label = recording.samples.lazy
+            .filter({ $0.probeID == probeID })
+            .compactMap({ $0.readings.first { $0.channelId == channelId }?.label })
+            .first {
             return TestoChannelDescriptor(
                 channelId: channelId,
                 name: label,

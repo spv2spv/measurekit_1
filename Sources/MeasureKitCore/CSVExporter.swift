@@ -1,6 +1,10 @@
 import Foundation
 
 /// Exports recordings as a comma separated table.
+///
+/// Every channel column is identified by the full `ChannelKey`: two probes
+/// that report the same property get two columns, and a value of one probe can
+/// never fill the column of the other.
 public struct CSVExporter {
     /// Separator between the columns.
     public var separator: String
@@ -14,29 +18,19 @@ public struct CSVExporter {
 
     /// Builds the CSV text of a recording.
     public func export(recording: MeasurementRecording, registry: TestoChannelRegistry = .empty) -> String {
-        let model = recording.instrument.modelIdentifier
-        var channelOrder: [UInt32] = []
-        var grouped: [UInt32: [TestoChannelReading]] = [:]
-
-        for sample in recording.samples {
-            for reading in sample.readings {
-                if grouped[reading.channelId] == nil {
-                    grouped[reading.channelId] = []
-                    channelOrder.append(reading.channelId)
-                }
-                grouped[reading.channelId]?.append(reading)
-            }
-        }
-
-        let descriptors = channelOrder.map { channelId -> TestoChannelDescriptor in
-            registry.descriptor(forChannelId: channelId, modelIdentifier: model)
-                ?? CSVExporter.descriptor(for: channelId, in: recording)
-        }
+        let keys = recording.channelKeys
 
         var lines: [String] = []
         if includesHeader {
             var header = ["Timestamp"]
-            header.append(contentsOf: descriptors.map { "\($0.name) [\($0.unit)]" })
+            header.append(contentsOf: keys.map { key in
+                let descriptor = descriptor(for: key, in: recording, registry: registry)
+                var name = "\(descriptor.name) [\(descriptor.unit)]"
+                if !recording.probes.isEmpty {
+                    name += " — \(recording.probeIdentity(for: key.probeID).shortLabel)"
+                }
+                return name
+            })
             lines.append(header.map(escaped).joined(separator: separator))
         }
 
@@ -45,8 +39,8 @@ public struct CSVExporter {
 
         for sample in recording.samples {
             var row = [escaped(formatter.string(from: sample.timestamp))]
-            for channelId in channelOrder {
-                let reading = sample.readings.first { $0.channelId == channelId }
+            for key in keys {
+                let reading = recording.reading(for: key, in: sample)
                 if let reading, reading.hasValue {
                     row.append(String(format: "%.3f", reading.value))
                 } else {
@@ -70,21 +64,28 @@ public struct CSVExporter {
     }
 
     /// Description of a channel: the registry first, then the property name the
-    /// instrument reported, then a generic name.
-    private static func descriptor(
-        for channelId: UInt32,
-        in recording: MeasurementRecording
+    /// instrument reported, then a generic name, taken only from the samples of
+    /// the same probe.
+    private func descriptor(
+        for key: ChannelKey,
+        in recording: MeasurementRecording,
+        registry: TestoChannelRegistry
     ) -> TestoChannelDescriptor {
-        if let label = recording.samples.lazy.compactMap({
-            $0.readings.first { $0.channelId == channelId }?.label
-        }).first {
+        let model = recording.probeIdentity(for: key.probeID).instrument.modelIdentifier
+        if let known = registry.descriptor(forChannelId: key.channelId, modelIdentifier: model) {
+            return known
+        }
+        if let label = recording.samples.lazy
+            .filter({ $0.probeID == key.probeID })
+            .compactMap({ $0.readings.first { $0.channelId == key.channelId }?.label })
+            .first {
             return TestoChannelDescriptor(
-                channelId: channelId,
+                channelId: key.channelId,
                 name: label,
                 unit: TestoPropertyChannel.unit(for: label),
                 quantity: TestoPropertyChannel.quantity(for: label)
             )
         }
-        return TestoChannelRegistry.fallbackDescriptor(forChannelId: channelId)
+        return TestoChannelRegistry.fallbackDescriptor(forChannelId: key.channelId)
     }
 }
