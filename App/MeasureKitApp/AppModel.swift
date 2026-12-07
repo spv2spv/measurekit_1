@@ -412,6 +412,7 @@ final class AppModel: ObservableObject {
     }
 
     private func handle(measurement: TestoMeasurementSet, at date: Date) {
+        TestoLog.app.debug("measurement with \(measurement.readings.count) channels")
         lastMeasurementAt = date
         for reading in measurement.readings {
             channelReadings[reading.channelId] = reading
@@ -434,6 +435,9 @@ final class AppModel: ObservableObject {
     }
 
     private func handle(propertyReply: TestoPropertyReply) {
+        TestoLog.app.notice(
+            "reply \(propertyReply.property, privacy: .public) = \(Formatting.hex(propertyReply.rawValue), privacy: .public)"
+        )
         lastPropertyReply = "\(propertyReply.property) → \(Formatting.hex(propertyReply.rawValue))"
 
         // String valued properties are `u32 length + bytes`, the same shape the

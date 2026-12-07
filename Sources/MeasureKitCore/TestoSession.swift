@@ -140,6 +140,7 @@ public final class TestoSession {
     // MARK: - Transport callbacks
 
     private func handle(_ newState: TestoConnectionState) {
+        TestoLog.session.notice("state \(String(describing: newState), privacy: .public)")
         state = newState
         onStateChange?(newState)
 
@@ -166,6 +167,9 @@ public final class TestoSession {
         }
 
         for frame in frames {
+            TestoLog.session.debug(
+                "frame cmd=0x\(String(frame.command, radix: 16), privacy: .public) seq=\(frame.sequence) bytes=\(frame.payload.count)"
+            )
             onRawFrame?(frame)
             do {
                 switch frame.command {
@@ -173,9 +177,11 @@ public final class TestoSession {
                     // A notification may carry any property; only the one with
                     // the readings is decoded and the others are expected.
                     var probe = ByteReader(frame.payload)
-                    guard let name = try? probe.readString(),
-                          name == TestoMeasurementDecoder.valuesProperty
-                    else { break }
+                    guard let name = try? probe.readString() else { break }
+                    guard name == TestoMeasurementDecoder.valuesProperty else {
+                        TestoLog.session.debug("notification \(name, privacy: .public) ignored")
+                        break
+                    }
                     let measurements = try TestoMeasurementDecoder.decodeValues(payload: frame.payload)
                     onMeasurement?(measurements, Date())
                 case TestoCommand.success.rawValue:
@@ -186,6 +192,7 @@ public final class TestoSession {
                 }
             } catch {
                 // A frame we cannot decode must not swallow the rest of the chunk.
+                TestoLog.session.error("decode failed: \(error.localizedDescription, privacy: .public)")
                 onProtocolError?(error)
             }
         }
@@ -195,6 +202,7 @@ public final class TestoSession {
 
     private func sendHandshake() {
         guard !handshakeFinished else { return }
+        TestoLog.session.notice("handshake start")
         handshakeFinished = true
 
         for frame in TestoHandshake.startupSequence() {

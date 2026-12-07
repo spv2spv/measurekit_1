@@ -77,6 +77,7 @@ public final class TestoBLETransport: NSObject, TestoTransport {
 
         // A characteristic cannot take more than the negotiated MTU in one go.
         let limit = max(20, peripheral.maximumWriteValueLength(for: type))
+        TestoLog.ble.debug("write \(bytes.count) bytes in chunks of \(limit)")
         var offset = 0
         while offset < bytes.count {
             let end = min(offset + limit, bytes.count)
@@ -122,6 +123,7 @@ public final class TestoBLETransport: NSObject, TestoTransport {
 
     /// Publishes a state change to the handler and to all observers.
     func notifyState(_ state: TestoConnectionState) {
+        TestoLog.ble.debug("transport state \(String(describing: state), privacy: .public)")
         onStateChange?(state)
         for observer in stateObservers {
             observer(state)
@@ -200,6 +202,7 @@ extension TestoBLETransport: CBPeripheralDelegate {
               !isReady
         else { return }
         isReady = true
+        TestoLog.ble.notice("link ready")
         notifyState(.ready)
     }
 
@@ -218,6 +221,7 @@ extension TestoBLETransport: CBPeripheralDelegate {
 
     public func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         if let error {
+            TestoLog.ble.error("write failed: \(error.localizedDescription, privacy: .public)")
             onError?("Write failed: \(error.localizedDescription)")
         }
     }

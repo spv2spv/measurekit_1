@@ -72,6 +72,7 @@ public final class TestoBLECentral: NSObject {
         guard isScanning else { return }
         isScanning = false
         central.stopScan()
+        TestoLog.ble.notice("scan stopped")
         onScanStateChange?(false)
     }
 
@@ -81,6 +82,7 @@ public final class TestoBLECentral: NSObject {
             onError?("The instrument is no longer known")
             return
         }
+        TestoLog.ble.notice("connecting to \(device.name, privacy: .public)")
         scheduleConnectionTimeout(for: peripheral)
         central.connect(peripheral, options: nil)
     }
@@ -103,6 +105,7 @@ public final class TestoBLECentral: NSObject {
         guard wantsScan, !isScanning, central.state == .poweredOn else { return }
         discoveredDevices.removeAll()
         isScanning = true
+        TestoLog.ble.notice("scan started")
         onScanStateChange?(true)
         central.scanForPeripherals(
             withServices: scanServiceFilter.map { [$0] },
@@ -119,6 +122,7 @@ public final class TestoBLECentral: NSObject {
             guard let self, let peripheral else { return }
             guard self.transports[identifier] == nil else { return }
             self.connectionTimeouts[identifier] = nil
+            TestoLog.ble.error("connection timed out")
             self.onError?("The connection to the instrument timed out")
             self.central.cancelPeripheralConnection(peripheral)
         }
@@ -167,6 +171,9 @@ extension TestoBLECentral: CBCentralManagerDelegate {
         rssi RSSI: NSNumber
     ) {
         peripherals[peripheral.identifier] = peripheral
+        TestoLog.ble.debug(
+            "found \(peripheral.name ?? "unknown", privacy: .public) rssi=\(RSSI.intValue)"
+        )
 
         let advertisedServices = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []
         let manufacturerData = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
@@ -193,6 +200,7 @@ extension TestoBLECentral: CBCentralManagerDelegate {
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         cancelConnectionTimeout(for: peripheral.identifier)
+        TestoLog.ble.notice("connected to \(peripheral.name ?? "unknown", privacy: .public)")
 
         // A reconnect reuses the peripheral but must not keep the old transport
         // and its observers alive.
@@ -229,6 +237,7 @@ extension TestoBLECentral: CBCentralManagerDelegate {
     ) {
         cancelConnectionTimeout(for: peripheral.identifier)
         let reason = error?.localizedDescription ?? "The connection failed"
+        TestoLog.ble.error("connect failed: \(reason, privacy: .public)")
         transports[peripheral.identifier]?.notifyState(.failed(reason))
         transports[peripheral.identifier] = nil
         onError?(reason)
@@ -240,6 +249,7 @@ extension TestoBLECentral: CBCentralManagerDelegate {
         error: Error?
     ) {
         cancelConnectionTimeout(for: peripheral.identifier)
+        TestoLog.ble.notice("disconnected\(error.map { ": \($0.localizedDescription)" } ?? "", privacy: .public)")
         let transport = transports[peripheral.identifier]
         transport?.notifyDisconnected()
         transports[peripheral.identifier] = nil
