@@ -121,6 +121,17 @@ final class MultiProbeTests: XCTestCase {
         XCTAssertEqual(secondTransport.disconnectCount, 0)
     }
 
+    func testSmartProbeWithSerialIsNotAskedForIdentity() {
+        let manager = makeManager()
+        let device = makeDevice("T915i SN:111")
+        let transport = attach(manager, for: device)
+
+        // Three startup frames and two resubscribe frames. No property reads:
+        // the serial is already known from the advertisement, and the long
+        // reads do not fit the 20-byte write of some probes.
+        XCTAssertEqual(transport.sent.count, 5)
+    }
+
     func testConnectingTheSameProbeAgainDoesNotRestartIt() {
         let manager = makeManager()
         let first = makeDevice("T915i SN:111")

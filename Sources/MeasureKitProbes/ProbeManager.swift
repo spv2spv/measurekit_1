@@ -145,6 +145,17 @@ public final class ProbeManager {
 
         session.onRawFrame = { [weak self, weak connection] frame in
             guard let self, let connection else { return }
+
+            // A valid frame means the session is alive again; a transient
+            // checksum error from one lost notification must not stay on the
+            // diagnostics screen forever.
+            if connection.lastProtocolError != nil {
+                connection.lastProtocolError = nil
+                if connection.id == self.activeProbeID {
+                    self.onChange?()
+                }
+            }
+
             self.onRawFrame?(connection, frame)
         }
 
@@ -294,13 +305,20 @@ public final class ProbeManager {
         onChange?()
     }
 
-    /// Reads the identity properties once the session is up. Without this the
-    /// serial number and the firmware version stay empty in the TJF export.
+    /// Reads the serial number when the advertisement did not carry one.
+    ///
+    /// Smart probes advertise model and serial, so they need no property read
+    /// at all. The longer reads are deliberately not sent: a DeviceInfo frame
+    /// is 24 bytes and a FirmwareVersion frame is 29 bytes, while the write
+    /// characteristic of some probes (115i) only takes 20 and answers
+    /// "attribute is not long". The firmware version stays unknown until a
+    /// read that respects the write limit is available.
     private func requestIdentity(for connection: ProbeConnection) {
         guard let session = connection.session else { return }
-        session.readProperty("DeviceInfo")
-        session.readProperty("FirmwareVersion")
-        session.readProperty("Serial")
+        if connection.instrument?.serialNumber == nil {
+            // The Serial request frame is exactly 20 bytes and fits.
+            session.readProperty("Serial")
+        }
     }
 
     // MARK: - Helpers

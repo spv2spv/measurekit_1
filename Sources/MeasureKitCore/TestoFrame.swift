@@ -53,6 +53,23 @@ public enum TestoFrameError: Error, Equatable {
     case frameTooLarge
 }
 
+extension TestoFrameError: LocalizedError {
+    /// Human readable text for the diagnostics screen; the default
+    /// description of a Swift enum is only "TestoFrameError error 0".
+    public var errorDescription: String? {
+        switch self {
+        case .headerChecksumMismatch:
+            return "Frame header checksum mismatch"
+        case .payloadChecksumMismatch:
+            return "Frame payload checksum mismatch"
+        case .invalidLength:
+            return "Frame length is invalid"
+        case .frameTooLarge:
+            return "Frame is too large"
+        }
+    }
+}
+
 /// Reassembles a byte stream into complete `TestoFrame` values.
 ///
 /// Notifications on the BLE characteristic may deliver a single frame split
