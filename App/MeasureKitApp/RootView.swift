@@ -2,6 +2,7 @@ import SwiftUI
 
 /// The areas of the application reachable from the bottom bar.
 enum AppTab: Hashable {
+    case live
     case home
     case devices
     case records
@@ -13,10 +14,16 @@ struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
 
-    @State private var selection: AppTab = .home
+    @State private var selection: AppTab = .live
 
     var body: some View {
         TabView(selection: $selection) {
+            MeasurementsView()
+                .tag(AppTab.live)
+                .tabItem {
+                    Label("Live", systemImage: "waveform.path.ecg")
+                }
+
             HomeView(selection: $selection)
                 .tag(AppTab.home)
                 .tabItem {

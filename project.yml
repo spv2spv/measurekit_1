@@ -60,7 +60,7 @@ targets:
         GENERATE_INFOPLIST_FILE: "NO"
         MARKETING_VERSION: "1.0.0"
         # Stage B build; the CI file name and the app carry it.
-        CURRENT_PROJECT_VERSION: "2"
+        CURRENT_PROJECT_VERSION: "3"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

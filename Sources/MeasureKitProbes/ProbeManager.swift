@@ -43,6 +43,10 @@ public final class ProbeManager {
     /// Called for every frame, including frames the session does not decode.
     public var onRawFrame: ((ProbeConnection, TestoFrame) -> Void)?
 
+    /// Called for every decoded measurement of any probe, including probes that
+    /// are not active. The overview of all probes uses it to refresh.
+    public var onProbeUpdate: ((ProbeConnection) -> Void)?
+
     /// Called for protocol problems that did not stop the session.
     public var onProtocolError: ((ProbeConnection, String) -> Void)?
 
@@ -222,9 +226,10 @@ public final class ProbeManager {
         }
 
         onMeasurement?(connection, measurements, date)
+        onProbeUpdate?(connection)
 
-        // Only the active probe changes what the screens show; a measurement of
-        // another probe must not republish the whole application state.
+        // Only the active probe changes what the mirrored single-probe screens
+        // show. The overview of all probes listens to onProbeUpdate instead.
         if connection.id == activeProbeID {
             onChange?()
         }

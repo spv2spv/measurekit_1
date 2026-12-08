@@ -134,6 +134,9 @@ public enum TestoPropertyChannel {
     /// pushes (`Errorstate`, `DataSync`, `Logging.*`) is not a reading.
     public static let measurands: Set<String> = [
         "Temperature",
+        // Clamp thermometers (115i) report their sensor as LineTemperature;
+        // it is a temperature measurement, not a separate quantity.
+        "LineTemperature",
         "DifferentialPressure",
         "AbsolutePressure",
         "Pressure",
@@ -141,7 +144,8 @@ public enum TestoPropertyChannel {
         "Velocity",
         "CO2",
         "CO2Concentration",
-        "BatteryLevel",
+        // BatteryLevel is a status property: it must not appear as a channel
+        // next to the temperature of the same probe.
     ]
 
     /// Stable channel identifier for a property name.
@@ -160,7 +164,7 @@ public enum TestoPropertyChannel {
     /// Unit of a probe property, when it is known.
     public static func unit(for property: String) -> String {
         switch property {
-        case "Temperature": return "°C"
+        case "Temperature", "LineTemperature": return "°C"
         case "Humidity": return "%RH"
         case "BatteryLevel": return "%"
         case "Velocity": return "m/s"
@@ -173,7 +177,7 @@ public enum TestoPropertyChannel {
     /// Physical quantity of a probe property.
     public static func quantity(for property: String) -> TestoQuantity {
         switch property {
-        case "Temperature": return .temperature
+        case "Temperature", "LineTemperature": return .temperature
         case "Humidity": return .humidity
         case "Velocity": return .velocity
         case "CO2", "CO2Concentration": return .carbonDioxide

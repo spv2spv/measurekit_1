@@ -33,6 +33,14 @@ final class ProbeCatalogTests: XCTestCase {
         XCTAssertEqual(model?.channel(for: "Humidity")?.unit, "%RH")
     }
 
+    func testClampProbeReportsLineTemperature() {
+        let model = ProbeCatalog.model(id: "115i")
+        let channel = model?.channel(for: "LineTemperature")
+        XCTAssertEqual(channel?.name, "Pipe temperature")
+        XCTAssertEqual(channel?.unit, "°C")
+        XCTAssertEqual(channel?.quantity, .temperature)
+    }
+
     func testUnknownPropertyIsNotInvented() {
         XCTAssertNil(ProbeCatalog.model(id: "915i")?.channel(for: "Pressure"))
     }

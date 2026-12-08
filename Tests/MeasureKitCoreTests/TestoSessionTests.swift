@@ -162,6 +162,35 @@ final class TestoSessionTests: XCTestCase {
         XCTAssertEqual(received?.readings.first?.value ?? 0, 26.686, accuracy: 0.01)
     }
 
+    func testDeliversClampProbeLineTemperature() {
+        let (transport, session) = makeSession()
+        var received: TestoMeasurementSet?
+        session.onMeasurement = { set, _ in received = set }
+
+        // The 115i reports its pipe sensor as LineTemperature.
+        var payload: [UInt8] = [15, 0, 0, 0]
+        payload.append(contentsOf: Array("LineTemperature".utf8))
+        payload.append(contentsOf: [0xF1, 0x7A, 0xD5, 0x41])
+        payload.append(contentsOf: [0x01, 0x00])
+        let frame = TestoFrame(
+            command: TestoCommand.notification.rawValue,
+            sequence: 0x80,
+            payload: payload
+        )
+
+        transport.deliver(frame.encoded())
+
+        XCTAssertEqual(received?.property, "LineTemperature")
+        XCTAssertEqual(received?.readings.first?.label, "LineTemperature")
+        XCTAssertEqual(
+            received?.readings.first?.channelId,
+            TestoPropertyChannel.id(for: "LineTemperature")
+        )
+        XCTAssertEqual(received?.readings.first?.value ?? 0, 26.686, accuracy: 0.01)
+        XCTAssertEqual(TestoPropertyChannel.unit(for: "LineTemperature"), "°C")
+        XCTAssertEqual(TestoPropertyChannel.quantity(for: "LineTemperature"), .temperature)
+    }
+
     func testIgnoresNotificationsThatAreNotMeasurements() {
         let (transport, session) = makeSession()
         var measurements = 0
@@ -170,10 +199,16 @@ final class TestoSessionTests: XCTestCase {
         session.onProtocolError = { _ in errors += 1 }
 
         // Instruments push Errorstate, DataSync and battery frames too; they
-        // are expected traffic, not protocol errors.
+        // are expected traffic, not protocol errors and not measurement
+        // channels.
         var bogus = TestoProperty.encodeName("Errorstate")
         bogus.append(contentsOf: [0x00])
         let bad = TestoFrame(command: TestoCommand.notification.rawValue, sequence: 0x80, payload: bogus)
+
+        var batteryPayload = TestoProperty.encodeName("BatteryLevel")
+        batteryPayload.append(contentsOf: [0x33, 0x33, 0xCB, 0x40]) // 6.35 %
+        batteryPayload.append(contentsOf: [0x01, 0x00])
+        let battery = TestoFrame(command: TestoCommand.notification.rawValue, sequence: 0x82, payload: batteryPayload)
 
         var payload: [UInt8] = [18, 0, 0, 0]
         payload.append(contentsOf: Array("Measurement.Values".utf8))
@@ -183,7 +218,7 @@ final class TestoSessionTests: XCTestCase {
         payload.append(contentsOf: [0x00, 0x00])
         let good = TestoFrame(command: TestoCommand.notification.rawValue, sequence: 0x81, payload: payload)
 
-        transport.deliver(bad.encoded() + good.encoded())
+        transport.deliver(bad.encoded() + battery.encoded() + good.encoded())
 
         XCTAssertEqual(measurements, 1)
         XCTAssertEqual(errors, 0)

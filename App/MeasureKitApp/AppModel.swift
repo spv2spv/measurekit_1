@@ -89,6 +89,12 @@ final class AppModel: ObservableObject {
     /// Whether a recording is currently being written.
     @Published private(set) var isRecording = false
 
+    /// Bumped when any connected probe receives a measurement.
+    ///
+    /// The active probe already refreshes the mirrors; this counter makes the
+    /// overview of all probes redraw when a probe that is not active measures.
+    @Published private(set) var probeDataRevision = 0
+
     /// Probes that started the active recording, in start order.
     @Published private(set) var recordingProbes: [ProbeIdentity] = []
 
@@ -174,19 +180,27 @@ final class AppModel: ObservableObject {
         connectionState.userDescription
     }
 
-    /// The channels that are shown on the live screen.
-    ///
-    /// The known channels of the instrument model come first, channels that
-    /// were reported without being known are appended.
+    /// The channels of the active probe.
     var channels: [TestoChannelDescriptor] {
-        let modelIdentifier = instrument?.modelIdentifier
+        guard let probe = probes.activeProbe else { return [] }
+        return channels(for: probe)
+    }
+
+    /// The channels of one probe: the known channels of its model first, then
+    /// every channel it reported without being in the table.
+    func channels(for probe: ProbeConnection) -> [TestoChannelDescriptor] {
+        let modelIdentifier = probe.instrument?.modelIdentifier
 
         var result = modelIdentifier.map { registry.channels(forModel: $0) } ?? []
         var known = Set(result.map(\.channelId))
 
-        for channelId in channelReadings.keys.sorted() where !known.contains(channelId) {
+        for channelId in probe.readings.keys.sorted() where !known.contains(channelId) {
             known.insert(channelId)
-            result.append(descriptor(for: channelId, modelIdentifier: modelIdentifier))
+            result.append(descriptor(
+                for: channelId,
+                modelIdentifier: modelIdentifier,
+                readings: probe.readings
+            ))
         }
 
         return result
@@ -206,9 +220,15 @@ final class AppModel: ObservableObject {
         probes.probe(id: id)
     }
 
-    /// Channels that are shown on the live screen.
+    /// Channels of the active probe that are not hidden in its settings.
     var visibleChannels: [TestoChannelDescriptor] {
-        channels.filter { !configuration.hiddenChannels.contains($0.channelId) }
+        guard let probe = probes.activeProbe else { return [] }
+        return visibleChannels(for: probe)
+    }
+
+    /// Channels of one probe that are not hidden in its settings.
+    func visibleChannels(for probe: ProbeConnection) -> [TestoChannelDescriptor] {
+        channels(for: probe).filter { !probe.configuration.hiddenChannels.contains($0.channelId) }
     }
 
     /// The last reading of a channel, if the channel has been reported.
@@ -239,15 +259,26 @@ final class AppModel: ObservableObject {
             .joined(separator: " · ")
     }
 
-    /// The formatted value of a channel, or an em dash when the instrument did
-    /// not deliver a measurement.
+    /// The formatted value of a channel of the active probe.
     func valueText(for channelId: UInt32) -> String {
-        guard let reading = channelReadings[channelId], reading.hasValue else {
+        guard let probe = probes.activeProbe else { return "—" }
+        return valueText(for: channelId, of: probe)
+    }
+
+    /// The formatted value of a channel of one probe, or an em dash when the
+    /// probe did not deliver a measurement.
+    func valueText(for channelId: UInt32, of probe: ProbeConnection) -> String {
+        guard let reading = probe.readings[channelId], reading.hasValue else {
             return "—"
         }
 
-        let descriptor = descriptor(for: channelId, modelIdentifier: instrument?.modelIdentifier)
-        let value = smoothed(reading.value, channelId: channelId)
+        let descriptor = descriptor(
+            for: channelId,
+            modelIdentifier: probe.instrument?.modelIdentifier,
+            readings: probe.readings
+        )
+        let value = smoothed(reading.value, channelId: channelId, probe: probe)
+        let configuration = probe.configuration
 
         switch descriptor.quantity {
         case .temperature:
@@ -263,12 +294,22 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The unit of a channel after the configured conversion.
+    /// The unit of a channel of the active probe after the configured conversion.
     func unit(for channelId: UInt32) -> String {
-        let descriptor = descriptor(for: channelId, modelIdentifier: instrument?.modelIdentifier)
+        guard let probe = probes.activeProbe else { return "" }
+        return unit(for: channelId, of: probe)
+    }
+
+    /// The unit of a channel of one probe after its configured conversion.
+    func unit(for channelId: UInt32, of probe: ProbeConnection) -> String {
+        let descriptor = descriptor(
+            for: channelId,
+            modelIdentifier: probe.instrument?.modelIdentifier,
+            readings: probe.readings
+        )
         switch descriptor.quantity {
-        case .temperature: return configuration.temperatureUnit.symbol
-        case .pressure, .differentialPressure: return configuration.pressureUnit.symbol
+        case .temperature: return probe.configuration.temperatureUnit.symbol
+        case .pressure, .differentialPressure: return probe.configuration.pressureUnit.symbol
         default: return descriptor.unit
         }
     }
@@ -315,8 +356,7 @@ final class AppModel: ObservableObject {
 
     /// Exponential smoothing used when damping is on. The stored recording
     /// keeps the raw values, only the display is smoothed.
-    private func smoothed(_ value: Float, channelId: UInt32) -> Float {
-        guard let probe = probes.activeProbe else { return value }
+    private func smoothed(_ value: Float, channelId: UInt32, probe: ProbeConnection) -> Float {
         let damping = probe.configuration.damping
         guard damping > 0 else { return value }
         let previous = probe.smoothed[channelId] ?? value
@@ -336,12 +376,16 @@ final class AppModel: ObservableObject {
     }
 
     /// Description of a channel: the registry first, then the property name the
-    /// instrument reported, then a generic name.
-    private func descriptor(for channelId: UInt32, modelIdentifier: String?) -> TestoChannelDescriptor {
+    /// probe reported, then a generic name.
+    private func descriptor(
+        for channelId: UInt32,
+        modelIdentifier: String?,
+        readings: [UInt32: TestoChannelReading]
+    ) -> TestoChannelDescriptor {
         if let known = registry.descriptor(forChannelId: channelId, modelIdentifier: modelIdentifier) {
             return known
         }
-        if let label = channelReadings[channelId]?.label {
+        if let label = readings[channelId]?.label {
             if let model = modelIdentifier,
                let spec = ProbeCatalog.model(id: model)?.channel(for: label) {
                 return TestoChannelDescriptor(
@@ -520,6 +564,10 @@ final class AppModel: ObservableObject {
 
         probes.onMeasurement = { [weak self] probe, measurement, date in
             self?.storeMeasurement(measurement, from: probe, at: date)
+        }
+
+        probes.onProbeUpdate = { [weak self] _ in
+            self?.probeDataRevision += 1
         }
 
         probes.onPropertyReply = { [weak self] probe, reply in

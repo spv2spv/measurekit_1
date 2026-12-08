@@ -84,7 +84,7 @@ public enum ProbeCatalog {
             summary: "Clamp thermometer for pipe temperatures.",
             channels: [
                 ProbeChannelSpec(
-                    property: "Temperature",
+                    property: "LineTemperature",
                     name: "Pipe temperature",
                     unit: "°C",
                     quantity: .temperature,

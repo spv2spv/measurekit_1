@@ -166,6 +166,26 @@ final class MultiProbeTests: XCTestCase {
         XCTAssertNil(firstProbe.history[humidityId])
     }
 
+    func testEveryProbeFrameNotifiesTheOverview() throws {
+        let manager = makeManager()
+        let first = makeDevice("T915i SN:111")
+        let second = makeDevice("T605i SN:222")
+
+        let firstTransport = attach(manager, for: first)
+        let secondTransport = attach(manager, for: second)
+
+        var updated: [UUID] = []
+        manager.onProbeUpdate = { updated.append($0.id) }
+
+        // The first probe is not active any more; its frames still have to
+        // refresh the overview of all probes.
+        firstTransport.deliver(notification("Temperature", 26.5))
+        secondTransport.deliver(notification("Humidity", 45.5))
+
+        XCTAssertEqual(updated, [first.id, second.id])
+        XCTAssertEqual(manager.activeProbeID, second.id)
+    }
+
     func testFramesOnlyReachTheProbeTheyWereSentTo() throws {
         let manager = makeManager()
         let first = makeDevice("T915i SN:111")
