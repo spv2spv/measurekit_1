@@ -107,7 +107,8 @@ xcodebuild -project MeasureKit.xcodeproj -scheme MeasureKitApp \
 App Store Connect — см. [Docs/RELEASE.md](Docs/RELEASE.md).
 
 Для проверки на своём iPhone платный аккаунт не нужен: workflow собирает неподписанный
-`MeasureKit-unsigned.ipa` для устройства, а Sideloadly на Windows подписывает его вашим
+`MeasureKit-unsigned-<версия>-<build>.ipa` (сейчас `MeasureKit-unsigned-1.0.0-2.ipa`)
+для устройства, а Sideloadly на Windows подписывает его вашим
 Apple ID и ставит на телефон (сертификат живёт 7 дней) — подробности в разделе 7
 [Docs/RELEASE.md](Docs/RELEASE.md).
 

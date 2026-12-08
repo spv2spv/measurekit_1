@@ -121,21 +121,33 @@ jobs:
             build
 
       - name: Package the application as an ipa
+        id: package
         working-directory: .
         run: |
           APP_PATH="$(ls -d build-device/Build/Products/Release-iphoneos/*.app | head -1)"
           test -d "$APP_PATH"
+
+          # The file name carries the version and the build number, so two
+          # test builds on a phone are never confused.
+          VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PATH/Info.plist" 2>/dev/null || echo 0.0.0)"
+          BUILD="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP_PATH/Info.plist" 2>/dev/null || echo 0)"
+          IPA_NAME="MeasureKit-unsigned-${VERSION}-${BUILD}.ipa"
+          ARTIFACT_NAME="MeasureKit-unsigned-${VERSION}-${BUILD}"
+
           rm -rf build-ipa
           mkdir -p build-ipa/Payload
           cp -R "$APP_PATH" build-ipa/Payload/
-          (cd build-ipa && zip -qry ../MeasureKit-unsigned.ipa Payload)
-          unzip -l MeasureKit-unsigned.ipa | head -20
+          (cd build-ipa && zip -qry "../${IPA_NAME}" Payload)
+          unzip -l "${IPA_NAME}" | head -20
+          echo "ipa=${IPA_NAME}" >> "$GITHUB_OUTPUT"
+          echo "artifact=${ARTIFACT_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Built ${IPA_NAME} from ${GITHUB_SHA}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the ipa
         uses: actions/upload-artifact@v4
         with:
-          name: MeasureKit-unsigned-ipa
-          path: MeasureKit-unsigned.ipa
+          name: ${{ steps.package.outputs.artifact }}
+          path: ${{ steps.package.outputs.ipa }}
           if-no-files-found: error
 
       - name: Note about the installation on a phone
