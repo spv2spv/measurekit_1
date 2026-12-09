@@ -79,6 +79,7 @@ measurekit/
 | [Docs/RE_CHANNELS.md](Docs/RE_CHANNELS.md) | Каналы 55x: почему `channelId` не восстанавливается статически и что для этого нужно |
 | [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md) | Слои, поток данных, точки расширения |
 | [Docs/STAGE_B_CHANNEL_BINDING.md](Docs/STAGE_B_CHANNEL_BINDING.md) | Привязка каналов к зонду, запись и экспорт с нескольких зондов |
+| [Docs/TWO_MACHINES.md](Docs/TWO_MACHINES.md) | Работа с проектом на двух машинах: GitHub как источник истины, Nextcloud как копия |
 | [Docs/DEVICE_PROFILES.md](Docs/DEVICE_PROFILES.md) | Как заполнить таблицу каналов приборов |
 | [Docs/TESTING.md](Docs/TESTING.md) | План проверки на реальном приборе |
 | [Docs/LEGAL.md](Docs/LEGAL.md) | Правовая чистота, торговые марки, риски App Review |
