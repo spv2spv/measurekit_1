@@ -8,6 +8,8 @@
 > в CI на macOS (swift test + неподписанный IPA), но **на реальном приборе ещё не
 > проверялся**. Раздел «Что осталось проверить» в [Docs/RELEASE.md](Docs/RELEASE.md)
 > описывает проверку на железе.
+>
+> **Текущее состояние, последняя сессия и следующий шаг:** [Docs/HANDOFF.md](Docs/HANDOFF.md).
 
 ## Зачем
 
@@ -80,6 +82,8 @@ measurekit/
 | [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md) | Слои, поток данных, точки расширения |
 | [Docs/STAGE_B_CHANNEL_BINDING.md](Docs/STAGE_B_CHANNEL_BINDING.md) | Привязка каналов к зонду, запись и экспорт с нескольких зондов |
 | [Docs/TWO_MACHINES.md](Docs/TWO_MACHINES.md) | Работа с проектом на двух машинах: GitHub как источник истины, Nextcloud как копия |
+| [Docs/HANDOFF.md](Docs/HANDOFF.md) | Текущее состояние проекта и точка продолжения |
+| [Docs/SESSIONS/](Docs/SESSIONS/) | Отчёты сессий: ключевые моменты, коммиты, CI и следующие шаги |
 | [Docs/DEVICE_PROFILES.md](Docs/DEVICE_PROFILES.md) | Как заполнить таблицу каналов приборов |
 | [Docs/TESTING.md](Docs/TESTING.md) | План проверки на реальном приборе |
 | [Docs/LEGAL.md](Docs/LEGAL.md) | Правовая чистота, торговые марки, риски App Review |
