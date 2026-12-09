@@ -6,7 +6,7 @@
 ## Бриф
 
 ```text
-Продолжаем MeasureKit (iOS/Swift, репозиторий C:\Users\spv.TESTO-RUS\Documents\MiniMaxCode\measurekit).
+Продолжаем MeasureKit (iOS/Swift, репозиторий MeasureKit — открытая папка проекта).
 Этап: B — привязка каналов к зонду и запись с нескольких зондов.
 Цель: запись, отчёт и экспорт больше не смешивают одинаковые каналы разных зондов.
 
